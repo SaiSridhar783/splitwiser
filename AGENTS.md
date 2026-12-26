@@ -107,6 +107,10 @@ Invitations are links: `https://<project>.firebaseapp.com/join#<code>`. Android 
 because `web/public/.well-known/assetlinks.json` names its signing certificate; a different key needs its
 SHA-256 there. The site has to stay on `firebaseapp.com`: Google sign-in is set up for that address only.
 
+`rust-core/tests/money_adds_up.rs` makes up thousands of expenses and works every balance out again without
+the engine's code, for one device and for three that edit offline. It must never import engine maths, and a new
+way to split or pay has to be added there too.
+
 `GroupSyncTest` runs several real engines against `PretendServer`, which follows the same rules as
 `firestore.rules`. Keep the two in step, along with `web/test/pretend-cloud.ts`. `ScreenRenderTest` drives the real screens against the real engine and saves a picture of each to
 `app/build/screens`. Look at those after any UI change. It is skipped if the host engine is not built.
@@ -122,6 +126,10 @@ The test build reads the same variable. Toolchain setup is in `docs/ENVIRONMENT_
   on the phone; the JSON backup is the way to move them.
 - Whoever has a group's code can read and change it. There is no way yet to change a code or lock
   someone out.
+- Whoever has a group's link can see and change it, also after being removed from the group. There is no way yet
+  to cancel a link.
+- The website keeps everything in localStorage, about 1.5 KB per expense. Browsers allow a few MB, so it is full
+  after some thousand expenses (sooner in Safari). It then refuses to save and says so.
 - The website has no app lock and cannot remind you or add recurring bills while it is closed; it catches up
   when opened. Its data belongs to one browser, and on an iPhone Safari and the Home Screen app keep
   separate copies. Shared groups come back in either by signing in.
