@@ -5,7 +5,6 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,20 +21,28 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Notes
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -45,6 +52,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,7 +65,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -68,7 +75,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.splitwiseclone.AppContainer
 import com.splitwiseclone.bridge.ExpenseCategory
-import com.splitwiseclone.bridge.ExpenseShare
 import com.splitwiseclone.bridge.MoneyFormatter
 import com.splitwiseclone.bridge.RecurrenceFrequency
 import com.splitwiseclone.bridge.SplitMode
@@ -96,12 +102,15 @@ import com.splitwiseclone.ui.components.categoryIcon
 import com.splitwiseclone.ui.components.categoryLabel
 import com.splitwiseclone.ui.components.friendlyDate
 import com.splitwiseclone.ui.components.personColor
+import com.splitwiseclone.ui.groups.groupTypeIcon
 import com.splitwiseclone.ui.groups.splitModeLabel
 import com.splitwiseclone.ui.plan.frequencyLabel
+import com.splitwiseclone.ui.theme.SplitwiseTheme
 import com.splitwiseclone.ui.theme.tabular
+import java.time.LocalDate
 
-/** The one part of the form that is open; the rest show their answer on a single line. */
-private enum class Section { WITH, PAYER, SPLIT, CATEGORY, REPEAT, NOTES, RECEIPT }
+/** From this many people on, their chips scroll sideways instead of filling the screen. */
+private const val SCROLL_FROM = 7
 
 @Composable
 fun AddEditExpenseScreen(
@@ -113,7 +122,8 @@ fun AddEditExpenseScreen(
     quickText: String? = null,
     startRecurring: Boolean = false,
     onNavigateBack: () -> Unit,
-    onSaved: (String?) -> Unit,
+    /** The new expense, if there is one to show, and a sentence about what happened. */
+    onSaved: (expenseId: String?, message: String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val vm: AddEditExpenseViewModel = viewModel(
@@ -131,10 +141,9 @@ fun AddEditExpenseScreen(
         },
     )
     val state by vm.uiState.collectAsStateWithLifecycle()
-    // Starting from nothing, the first question is who this is with.
-    val startsBlank = listOfNotNull(expenseId, initialGroupId, initialFriendId, duplicateOf, quickText).isEmpty()
-    var open by rememberSaveable { mutableStateOf(if (startsBlank) Section.WITH else null) }
-    val toggle = { section: Section -> open = if (open == section) null else section }
+    val startsBlank = listOfNotNull(expenseId, duplicateOf, quickText).isEmpty()
+    var showNotes by rememberSaveable { mutableStateOf(false) }
+    var showReceipt by rememberSaveable { mutableStateOf(false) }
     var pickingDate by remember { mutableStateOf(false) }
 
     Scaffold(
@@ -158,7 +167,16 @@ fun AddEditExpenseScreen(
                         state.isRecurring -> "Save recurring bill"
                         else -> "Save expense"
                     },
-                    onClick = { vm.save(onSaved) },
+                    onClick = {
+                        vm.save { savedId ->
+                            val name = state.description.trim()
+                            when {
+                                state.isEditing -> onSaved(null, "Changes saved")
+                                savedId != null && !state.isRecurring -> onSaved(savedId, "$name added")
+                                else -> onSaved(null, "$name will repeat ${frequencyLabel(state.recurrenceFrequency).lowercase()}")
+                            }
+                        }
+                    },
                     enabled = !state.isLoading && !state.isSaving,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -196,6 +214,7 @@ fun AddEditExpenseScreen(
                         currencies = state.currencies,
                         readOnly = byItem,
                         caption = if (byItem) "Adds up from the items below" else null,
+                        autoFocus = startsBlank,
                         modifier = Modifier.padding(vertical = 8.dp),
                     )
 
@@ -212,77 +231,50 @@ fun AddEditExpenseScreen(
                     )
 
                     ListCard {
-                        FormRow("With", withSummary(state), open == Section.WITH, { toggle(Section.WITH) }) {
-                            WithEditor(
-                                state = state,
-                                onSelectGroup = vm::selectGroup,
-                                onToggleFriend = vm::toggleNonGroupFriend,
-                                onAddPerson = vm::addPerson,
-                            )
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            With(state, vm)
+                            if (state.participants.size > 1) {
+                                Line()
+                                PaidBy(state, vm)
+                                Line()
+                                Split(state, vm)
+                            }
                         }
-                        RowDivider()
-                        FormRow("Paid by", payerSummary(state), open == Section.PAYER, { toggle(Section.PAYER) }) {
-                            PayerEditor(state, vm)
-                        }
-                        RowDivider()
-                        FormRow("Split", splitSummary(state), open == Section.SPLIT, { toggle(Section.SPLIT) }) {
-                            SplitEditor(state, vm)
-                        }
-                        SplitPreview(state)
                     }
 
                     ListCard {
-                        FormRow(
-                            label = if (state.isRecurring) "First due" else "Date",
-                            value = friendlyDate(state.date),
-                            expanded = null,
-                            onToggle = { pickingDate = true },
-                        )
-                        RowDivider()
-                        FormRow(
-                            label = "Category",
-                            value = categoryLabel(state.category),
-                            expanded = open == Section.CATEGORY,
-                            onToggle = { toggle(Section.CATEGORY) },
-                        ) {
-                            CategoryEditor(state.category) {
-                                vm.updateCategory(it)
-                                open = null
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            Part(if (state.isRecurring) "First due" else "Date") {
+                                DateChips(state.date, onPick = vm::updateDate, onOther = { pickingDate = true })
                             }
-                        }
-                        if (!state.isEditing) {
-                            RowDivider()
-                            FormRow("Repeats", repeatSummary(state), open == Section.REPEAT, { toggle(Section.REPEAT) }) {
-                                RepeatEditor(state, vm, container)
+                            Line()
+                            Part("Category") { CategoryChips(state.category, vm::updateCategory) }
+                            if (state.isRecurring) {
+                                Line()
+                                Part("Repeats") { RepeatEditor(state, vm) }
                             }
-                        }
-                        RowDivider()
-                        FormRow(
-                            label = "Notes",
-                            value = state.notes.ifBlank { "None" },
-                            expanded = open == Section.NOTES,
-                            onToggle = { toggle(Section.NOTES) },
-                        ) {
-                            AppTextField(
-                                value = state.notes,
-                                onValueChange = vm::updateNotes,
-                                placeholder = "Anything worth remembering",
-                                singleLine = false,
-                                minLines = 3,
-                                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
-                        if (!state.isRecurring) {
-                            RowDivider()
-                            FormRow(
-                                label = "Receipt",
-                                value = if (state.receiptUri != null) "Photo added" else "None",
-                                expanded = open == Section.RECEIPT,
-                                onToggle = { toggle(Section.RECEIPT) },
-                            ) {
+                            if (showNotes || state.notes.isNotEmpty()) {
+                                AppTextField(
+                                    value = state.notes,
+                                    onValueChange = vm::updateNotes,
+                                    placeholder = "Anything worth remembering",
+                                    singleLine = false,
+                                    minLines = 3,
+                                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                            if ((showReceipt || state.receiptUri != null) && !state.isRecurring) {
                                 ReceiptEditor(state.receiptUri, vm, container.receiptStorage)
                             }
+                            Extras(
+                                state = state,
+                                vm = vm,
+                                container = container,
+                                onNote = { showNotes = true }.takeUnless { showNotes || state.notes.isNotEmpty() },
+                                onReceipt = { showReceipt = true }
+                                    .takeUnless { showReceipt || state.receiptUri != null || state.isRecurring },
+                            )
                         }
                     }
                     Spacer(Modifier.height(8.dp))
@@ -301,96 +293,34 @@ fun AddEditExpenseScreen(
     }
 }
 
-// ── One-line answers ──────────────────────────────────────────────────────────
-
 private fun firstName(user: User?, currentUserId: String?): String = when {
     user == null -> "Someone"
     user.id == currentUserId -> "You"
     else -> user.name.substringBefore(' ')
 }
 
-private fun withSummary(state: AddEditExpenseUiState): String {
-    state.selectedGroupId?.let { id ->
-        return state.groups.find { it.group.id == id }?.group?.name ?: "Group"
-    }
-    val names = state.participants.filter { it.id != state.currentUser?.id }.map { firstName(it, null) }
-    return when {
-        names.isEmpty() -> "Just you"
-        names.size <= 2 -> names.joinToString(" and ")
-        else -> "${names.first()} and ${names.size - 1} others"
-    }
-}
-
-private fun payerSummary(state: AddEditExpenseUiState): String {
-    if (!state.isMultiPayer) {
-        return firstName(state.participants.find { it.id == state.singlePayerId }, state.currentUser?.id)
-    }
-    val count = state.payerAmountTexts.values.count { it.isNotBlank() }
-    return if (count == 1) "1 person" else "$count people"
-}
-
-private fun splitSummary(state: AddEditExpenseUiState): String {
-    val everyone = state.equalParticipantIds.containsAll(state.participants.map { it.id })
-    return if (state.splitMode == SplitMode.EQUAL && !everyone) {
-        "Equally, ${state.equalParticipantIds.size} of ${state.participants.size}"
-    } else {
-        splitModeLabel(state.splitMode)
-    }
-}
-
-private fun repeatSummary(state: AddEditExpenseUiState): String = when {
-    !state.isRecurring -> "Never"
-    state.hasEndDate -> "${frequencyLabel(state.recurrenceFrequency)} until ${friendlyDate(state.recurrenceEndDate)}"
-    else -> frequencyLabel(state.recurrenceFrequency)
-}
-
 // ── Building blocks ───────────────────────────────────────────────────────────
 
-/** Label, current answer, and the editor underneath when open. [expanded] is null for rows that open a dialog. */
+/** One question on the form: its label, and every answer in reach underneath. */
 @Composable
-private fun FormRow(
-    label: String,
-    value: String,
-    expanded: Boolean?,
-    onToggle: () -> Unit,
-    content: @Composable () -> Unit = {},
-) {
-    Column {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(role = Role.Button, onClick = onToggle)
-                .semantics(mergeDescendants = true) {
-                    if (expanded != null) stateDescription = if (expanded) "Expanded" else "Collapsed"
-                }
-                .heightIn(min = 56.dp)
-                .padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                text = value,
-                style = MaterialTheme.typography.titleMedium,
-                textAlign = TextAlign.End,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).padding(start = 16.dp, end = 6.dp),
-            )
-            Icon(
-                imageVector = if (expanded == true) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.outline,
-                modifier = Modifier.size(20.dp),
-            )
-        }
-        AnimatedVisibility(visible = expanded == true) {
-            Box(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) { content() }
-        }
+private fun Part(label: String, content: @Composable () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        content()
     }
+}
+
+@Composable
+private fun Line() = HorizontalDivider(color = SplitwiseTheme.colors.hairline)
+
+/** Chips for people: they wrap while there are only a few. */
+@Composable
+private fun PeopleChips(count: Int, content: @Composable () -> Unit) {
+    if (count >= SCROLL_FROM) ChipRow { content() } else ChipFlow(content = content)
 }
 
 @Composable
@@ -411,94 +341,71 @@ private fun NoticeBanner(message: String, onDismiss: () -> Unit) {
     }
 }
 
-/** What each person ends up with, updated as you type. */
-@Composable
-private fun SplitPreview(state: AddEditExpenseUiState) {
-    val shares = state.splitPreview?.shares.orEmpty().filter { it.owedMinor > 0L }
-    val error = state.previewError
-    if (shares.isEmpty() && error == null) return
-
-    val people = state.participants.associateBy { it.id }
-    Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp)) {
-        if (error != null) {
-            Text(error, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
-            return@Column
-        }
-        SplitBar(
-            parts = shares.map { SplitPart(it.userId, it.owedMinor, personColor(people[it.userId]?.avatarColor)) },
-            description = shares.joinToString(prefix = "Split: ") {
-                "${firstName(people[it.userId], state.currentUser?.id)} " +
-                    MoneyFormatter.format(it.owedMinor, state.currency)
-            },
-        )
-        Spacer(Modifier.height(10.dp))
-        shares.forEach { ShareLine(it, people[it.userId], state) }
-    }
-}
-
-@Composable
-private fun ShareLine(share: ExpenseShare, user: User?, state: AddEditExpenseUiState) {
-    Row(
-        modifier = Modifier.fillMaxWidth().heightIn(min = 34.dp).semantics(mergeDescendants = true) {},
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        AvatarCircle(user?.name.orEmpty(), user?.avatarColor, size = 22.dp)
-        Text(
-            text = if (share.userId == state.currentUser?.id) "You" else user?.name ?: "Someone",
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.weight(1f).padding(start = 10.dp),
-        )
-        Text(
-            text = MoneyFormatter.format(share.owedMinor, state.currency),
-            style = MaterialTheme.typography.titleSmall.tabular,
-        )
-    }
-}
-
 // ── Editors ───────────────────────────────────────────────────────────────────
 
+/** Everyone you could split with, one tap each. */
 @Composable
-private fun WithEditor(
-    state: AddEditExpenseUiState,
-    onSelectGroup: (String?) -> Unit,
-    onToggleFriend: (User) -> Unit,
-    onAddPerson: (String) -> Unit,
-) {
-    val groups = state.groups.filter { !it.group.isArchived || it.group.id == state.selectedGroupId }
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+private fun With(state: AddEditExpenseUiState, vm: AddEditExpenseViewModel) {
+    // What the form was opened with comes first; after that the order stays put.
+    val first = remember { setOfNotNull(state.selectedGroupId) + state.participants.map { it.id } }
+    val groups = state.groups.map { it.group }
+        .filter { !it.isArchived || it.id == state.selectedGroupId }
+        .sortedByDescending { it.id in first }
+    val friends = state.allFriends.sortedByDescending { it.id in first }
+    var adding by rememberSaveable { mutableStateOf(state.allFriends.isEmpty()) }
+
+    Part("With") {
         if (groups.isNotEmpty()) {
             ChipRow {
-                ChoiceChip("No group", state.selectedGroupId == null, onClick = { onSelectGroup(null) })
-                groups.forEach { summary ->
+                groups.forEach { group ->
+                    val chosen = state.selectedGroupId == group.id
                     ChoiceChip(
-                        label = summary.group.name,
-                        selected = state.selectedGroupId == summary.group.id,
-                        onClick = { onSelectGroup(summary.group.id) },
+                        label = group.name,
+                        icon = groupTypeIcon(group.groupType),
+                        selected = chosen,
+                        onClick = { vm.selectGroup(if (chosen) null else group.id) },
                     )
                 }
             }
         }
         if (state.selectedGroupId == null) {
-            if (state.allFriends.isNotEmpty()) {
-                ChipFlow {
-                    state.allFriends.forEach { friend ->
-                        ChoiceChip(
-                            label = friend.name,
-                            selected = state.participants.any { it.id == friend.id },
-                            onClick = { onToggleFriend(friend) },
-                            leading = { AvatarCircle(friend.name, friend.avatarColor, size = 22.dp) },
-                        )
-                    }
+            PeopleChips(friends.size) {
+                friends.forEach { friend ->
+                    ChoiceChip(
+                        label = friend.name,
+                        selected = state.participants.any { it.id == friend.id },
+                        onClick = { vm.toggleNonGroupFriend(friend) },
+                        leading = { AvatarCircle(friend.name, friend.avatarColor, size = 22.dp) },
+                    )
+                }
+                if (!adding) {
+                    ChoiceChip("Someone new", selected = false, icon = Icons.Default.PersonAdd, onClick = { adding = true })
                 }
             }
-            AddPersonField(onAdd = onAddPerson)
+            if (adding) AddPersonField(onAdd = vm::addPerson)
         }
     }
 }
 
 @Composable
-private fun PayerEditor(state: AddEditExpenseUiState, vm: AddEditExpenseViewModel) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+private fun PaidBy(state: AddEditExpenseUiState, vm: AddEditExpenseViewModel) {
+    Part("Paid by") {
+        PeopleChips(state.participants.size) {
+            state.participants.forEach { user ->
+                ChoiceChip(
+                    label = firstName(user, state.currentUser?.id),
+                    selected = !state.isMultiPayer && state.singlePayerId == user.id,
+                    onClick = { vm.selectSinglePayer(user.id) },
+                    leading = { AvatarCircle(user.name, user.avatarColor, size = 22.dp) },
+                )
+            }
+            ChoiceChip(
+                label = "Several",
+                icon = Icons.Default.People,
+                selected = state.isMultiPayer,
+                onClick = { vm.toggleMultiPayer(true) },
+            )
+        }
         if (state.isMultiPayer) {
             state.participants.forEach { user ->
                 PersonValueRow(user, state.currentUser?.id) {
@@ -510,88 +417,96 @@ private fun PayerEditor(state: AddEditExpenseUiState, vm: AddEditExpenseViewMode
                     )
                 }
             }
-        } else {
-            ChipFlow {
-                state.participants.forEach { user ->
-                    ChoiceChip(
-                        label = firstName(user, state.currentUser?.id),
-                        selected = state.singlePayerId == user.id,
-                        onClick = { vm.selectSinglePayer(user.id) },
-                        leading = { AvatarCircle(user.name, user.avatarColor, size = 22.dp) },
-                    )
-                }
-            }
-        }
-        if (state.participants.size > 1) {
-            LabelledSwitch("More than one person paid", state.isMultiPayer, vm::toggleMultiPayer)
         }
     }
 }
 
+/** How it is divided. Everyone is on one line, with what they pay and the way to change it. */
 @Composable
-private fun SplitEditor(state: AddEditExpenseUiState, vm: AddEditExpenseViewModel) {
+private fun Split(state: AddEditExpenseUiState, vm: AddEditExpenseViewModel) {
     val me = state.currentUser?.id
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    val shares = state.splitPreview?.shares.orEmpty().filter { it.owedMinor > 0L }
+    val people = state.participants.associateBy { it.id }
+    val cost = { user: User ->
+        shares.firstOrNull { it.userId == user.id }?.let { MoneyFormatter.format(it.owedMinor, state.currency) }
+    }
+    Part("Split") {
         ChipFlow {
             SplitMode.entries.forEach { mode ->
                 ChoiceChip(splitModeLabel(mode), state.splitMode == mode, onClick = { vm.selectSplitMode(mode) })
             }
         }
-        when (state.splitMode) {
-            SplitMode.EQUAL -> state.participants.forEach { user ->
-                val included = user.id in state.equalParticipantIds
-                PersonValueRow(user, me, onClick = { vm.toggleEqualParticipant(user.id) }) {
-                    Checkbox(checked = included, onCheckedChange = { vm.toggleEqualParticipant(user.id) })
+        if (state.splitMode == SplitMode.ADJUSTMENT) {
+            Hint("Split equally, then add to or take from anyone's part. Use a minus sign for less.")
+        }
+        if (state.splitMode == SplitMode.ITEMIZED) ItemsEditor(state, vm)
+        if (shares.isNotEmpty()) {
+            SplitBar(
+                parts = shares.map { SplitPart(it.userId, it.owedMinor, personColor(people[it.userId]?.avatarColor)) },
+                description = shares.joinToString(prefix = "Split: ") {
+                    "${firstName(people[it.userId], me)} ${MoneyFormatter.format(it.owedMinor, state.currency)}"
+                },
+            )
+        }
+        Column {
+            when (state.splitMode) {
+                SplitMode.EQUAL -> state.participants.forEach { user ->
+                    val included = user.id in state.equalParticipantIds
+                    PersonValueRow(user, me, cost(user), onClick = { vm.toggleEqualParticipant(user.id) }) {
+                        Checkbox(checked = included, onCheckedChange = { vm.toggleEqualParticipant(user.id) })
+                    }
                 }
-            }
-            SplitMode.EXACT -> state.participants.forEach { user ->
-                PersonValueRow(user, me) {
-                    MoneyField(
-                        value = state.exactAmountTexts[user.id].orEmpty(),
-                        onValueChange = { vm.updateExactAmount(user.id, it) },
-                        currency = state.currency,
-                        description = "Amount for ${user.name}",
-                    )
-                }
-            }
-            SplitMode.PERCENT -> state.participants.forEach { user ->
-                PersonValueRow(user, me) {
-                    AppTextField(
-                        value = state.percentTexts[user.id].orEmpty(),
-                        onValueChange = { vm.updatePercentText(user.id, it) },
-                        placeholder = "0",
-                        suffix = "%",
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier
-                            .width(112.dp)
-                            .semantics { contentDescription = "Percentage for ${user.name}" },
-                    )
-                }
-            }
-            SplitMode.SHARES -> state.participants.forEach { user ->
-                PersonValueRow(user, me) {
-                    ShareStepper(
-                        name = user.name,
-                        value = state.shareWeightTexts[user.id].orEmpty().ifEmpty { "0" },
-                        onStep = { vm.stepShareWeight(user.id, it) },
-                    )
-                }
-            }
-            SplitMode.ADJUSTMENT -> {
-                Hint("Split equally, then add to or take from anyone's part. Use a minus sign for less.")
-                state.participants.forEach { user ->
+                SplitMode.EXACT -> state.participants.forEach { user ->
                     PersonValueRow(user, me) {
                         MoneyField(
-                            value = state.adjustmentTexts[user.id].orEmpty(),
-                            onValueChange = { vm.updateAdjustmentText(user.id, it) },
+                            value = state.exactAmountTexts[user.id].orEmpty(),
+                            onValueChange = { vm.updateExactAmount(user.id, it) },
                             currency = state.currency,
-                            description = "Adjustment for ${user.name}",
-                            signed = true,
+                            description = "Amount for ${user.name}",
                         )
                     }
                 }
+                SplitMode.PERCENT -> state.participants.forEach { user ->
+                    PersonValueRow(user, me, cost(user)) {
+                        AppTextField(
+                            value = state.percentTexts[user.id].orEmpty(),
+                            onValueChange = { vm.updatePercentText(user.id, it) },
+                            placeholder = "0",
+                            suffix = "%",
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier
+                                .width(112.dp)
+                                .semantics { contentDescription = "Percentage for ${user.name}" },
+                        )
+                    }
+                }
+                SplitMode.SHARES -> state.participants.forEach { user ->
+                    PersonValueRow(user, me, cost(user)) {
+                        ShareStepper(
+                            name = user.name,
+                            value = state.shareWeightTexts[user.id].orEmpty().ifEmpty { "0" },
+                            onStep = { vm.stepShareWeight(user.id, it) },
+                        )
+                    }
+                }
+                SplitMode.ADJUSTMENT -> {
+                    state.participants.forEach { user ->
+                        PersonValueRow(user, me, cost(user)) {
+                            MoneyField(
+                                value = state.adjustmentTexts[user.id].orEmpty(),
+                                onValueChange = { vm.updateAdjustmentText(user.id, it) },
+                                currency = state.currency,
+                                description = "Adjustment for ${user.name}",
+                                signed = true,
+                            )
+                        }
+                    }
+                }
+                SplitMode.ITEMIZED -> state.participants.forEach { user -> PersonValueRow(user, me, cost(user)) {} }
             }
-            SplitMode.ITEMIZED -> ItemsEditor(state, vm)
+        }
+        state.previewError?.let {
+            Text(it, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -671,9 +586,29 @@ private fun ItemsEditor(state: AddEditExpenseUiState, vm: AddEditExpenseViewMode
 }
 
 @Composable
-private fun CategoryEditor(selected: ExpenseCategory, onSelect: (ExpenseCategory) -> Unit) {
+private fun DateChips(date: String, onPick: (String) -> Unit, onOther: () -> Unit) {
+    val today = LocalDate.now()
+    val yesterday = today.minusDays(1)
+    val isOther = date != today.toString() && date != yesterday.toString()
     ChipFlow {
-        ExpenseCategory.entries.forEach { category ->
+        ChoiceChip("Today", date == today.toString(), onClick = { onPick(today.toString()) })
+        ChoiceChip("Yesterday", date == yesterday.toString(), onClick = { onPick(yesterday.toString()) })
+        ChoiceChip(
+            label = if (isOther) friendlyDate(date) else "Other day",
+            icon = Icons.Default.CalendarToday,
+            selected = isOther,
+            onClick = onOther,
+        )
+    }
+}
+
+/** Follows the choice, because what you type can change it while it is off to the side. */
+@Composable
+private fun CategoryChips(selected: ExpenseCategory, onSelect: (ExpenseCategory) -> Unit) {
+    val scroll = rememberLazyListState()
+    LaunchedEffect(selected) { scroll.animateScrollToItem((selected.ordinal - 1).coerceAtLeast(0)) }
+    LazyRow(state = scroll, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(ExpenseCategory.entries) { category ->
             ChoiceChip(
                 label = categoryLabel(category),
                 icon = categoryIcon(category),
@@ -684,27 +619,48 @@ private fun CategoryEditor(selected: ExpenseCategory, onSelect: (ExpenseCategory
     }
 }
 
+/** The parts most expenses do without. Null once it is already on the form. */
 @Composable
-private fun RepeatEditor(state: AddEditExpenseUiState, vm: AddEditExpenseViewModel, container: AppContainer) {
+private fun Extras(
+    state: AddEditExpenseUiState,
+    vm: AddEditExpenseViewModel,
+    container: AppContainer,
+    onNote: (() -> Unit)?,
+    onReceipt: (() -> Unit)?,
+) {
     // Bills are added in the background, so this is the moment a notification becomes useful.
     val askToNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
-    val setRecurring = { on: Boolean ->
-        vm.toggleRecurring(on)
-        if (on && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+    val repeat = {
+        vm.toggleRecurring(true)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             !container.reminderScheduler.hasNotificationPermission()
         ) {
             askToNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
+    ChipFlow {
+        if (!state.isRecurring && !state.isEditing) {
+            ChoiceChip("Repeat", selected = false, icon = Icons.Default.Repeat, onClick = repeat)
+        }
+        if (onNote != null) {
+            ChoiceChip("Note", selected = false, icon = Icons.AutoMirrored.Filled.Notes, onClick = onNote)
+        }
+        if (onReceipt != null) {
+            ChoiceChip("Receipt", selected = false, icon = Icons.Default.PhotoCamera, onClick = onReceipt)
+        }
+    }
+}
+
+@Composable
+private fun RepeatEditor(state: AddEditExpenseUiState, vm: AddEditExpenseViewModel) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         ChipFlow {
-            ChoiceChip("Never", !state.isRecurring, onClick = { setRecurring(false) })
+            ChoiceChip("Never", !state.isRecurring, onClick = { vm.toggleRecurring(false) })
             RecurrenceFrequency.entries.forEach { frequency ->
                 ChoiceChip(
                     label = frequencyLabel(frequency),
                     selected = state.isRecurring && state.recurrenceFrequency == frequency,
                     onClick = {
-                        if (!state.isRecurring) setRecurring(true)
                         vm.updateRecurrenceFrequency(frequency)
                     },
                 )
@@ -785,6 +741,7 @@ private fun ReceiptEditor(receiptUri: String?, vm: AddEditExpenseViewModel, stor
 private fun PersonValueRow(
     user: User,
     currentUserId: String?,
+    cost: String? = null,
     onClick: (() -> Unit)? = null,
     value: @Composable () -> Unit,
 ) {
@@ -803,6 +760,9 @@ private fun PersonValueRow(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
         )
+        if (cost != null) {
+            Text(cost, style = MaterialTheme.typography.titleSmall.tabular, modifier = Modifier.padding(end = 8.dp))
+        }
         value()
     }
 }

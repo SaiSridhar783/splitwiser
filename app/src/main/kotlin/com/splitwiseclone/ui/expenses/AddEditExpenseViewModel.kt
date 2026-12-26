@@ -479,7 +479,7 @@ class AddEditExpenseViewModel(
     }
 
     fun selectSinglePayer(userId: String) {
-        _uiState.update { it.copy(singlePayerId = userId, errorMessage = null) }
+        _uiState.update { it.copy(singlePayerId = userId, isMultiPayer = false, errorMessage = null) }
         schedulePreview()
     }
 
@@ -754,7 +754,7 @@ class AddEditExpenseViewModel(
                         isPreviewLoading = false,
                         itemizedPreview = null,
                         splitPreview = null,
-                        previewError = "Add at least one line item with an amount and assigned member.",
+                        previewError = "Add an item with a name, an amount and who had it.",
                     )
                 }
                 return
@@ -783,7 +783,7 @@ class AddEditExpenseViewModel(
                         isPreviewLoading = false,
                         itemizedPreview = breakdown,
                         splitPreview = null,
-                        previewError = "Enter at least one payer amount.",
+                        previewError = "Enter who paid how much.",
                     )
                 }
                 return
@@ -826,7 +826,7 @@ class AddEditExpenseViewModel(
                     isPreviewLoading = false,
                     itemizedPreview = null,
                     splitPreview = null,
-                    previewError = "Complete split inputs for at least one participant.",
+                    previewError = if (state.splitMode == SplitMode.EQUAL) "Choose at least one person." else "Say how much each person pays.",
                 )
             }
             return
@@ -837,7 +837,7 @@ class AddEditExpenseViewModel(
                 it.copy(
                     isPreviewLoading = false,
                     splitPreview = null,
-                    previewError = "Select or enter at least one payer.",
+                    previewError = "Enter who paid how much.",
                 )
             }
             return
@@ -883,7 +883,7 @@ class AddEditExpenseViewModel(
                     _uiState.update {
                         it.copy(
                             isSaving = false,
-                            errorMessage = "Add at least one valid line item with assigned participants.",
+                            errorMessage = "Add an item with a name, an amount and who had it.",
                         )
                     }
                     return@launch
@@ -912,7 +912,7 @@ class AddEditExpenseViewModel(
                 val splitInput = buildNonItemizedSplitInput(state, digits)
                 if (splitInput == null) {
                     _uiState.update {
-                        it.copy(isSaving = false, errorMessage = "Please complete valid split details.")
+                        it.copy(isSaving = false, errorMessage = "Say how much each person pays.")
                     }
                     return@launch
                 }
@@ -923,7 +923,7 @@ class AddEditExpenseViewModel(
             val payers = buildPayers(state, resolvedTotalMinor, digits)
             if (payers.isEmpty()) {
                 _uiState.update {
-                    it.copy(isSaving = false, errorMessage = "Select or enter at least one payer.")
+                    it.copy(isSaving = false, errorMessage = "Enter who paid how much.")
                 }
                 return@launch
             }

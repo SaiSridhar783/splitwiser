@@ -19,12 +19,15 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -44,7 +47,11 @@ fun AmountField(
     modifier: Modifier = Modifier,
     readOnly: Boolean = false,
     caption: String? = null,
+    /** Ready to type as soon as the screen opens. */
+    autoFocus: Boolean = false,
 ) {
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { if (autoFocus) focus.requestFocus() }
     var choosingCurrency by remember { mutableStateOf(false) }
     // Long amounts step down a size instead of running off the screen.
     val base = if (amount.length <= 8) {
@@ -80,6 +87,7 @@ fun AmountField(
                 modifier = Modifier
                     .width(IntrinsicSize.Min)
                     .widthIn(min = 40.dp)
+                    .focusRequester(focus)
                     .semantics { contentDescription = "Amount" },
                 decorationBox = { field ->
                     if (amount.isEmpty()) {

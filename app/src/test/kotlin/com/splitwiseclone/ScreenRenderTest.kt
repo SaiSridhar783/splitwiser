@@ -244,8 +244,8 @@ class ScreenRenderTest {
         shootFormDialog("first-run-group-people", compose.onNodeWithText("Add people"))
 
         tapIcon("Add expense")
-        tapText("With")
-        tapText("No group")
+        // Tapping the chosen group again lets go of it.
+        tapText("Flat")
         compose.onNode(hasSetTextAction() and hasText("Add someone by name")).performTextInput("Rahul Verma")
         tapIcon("Add this person")
         compose.onNodeWithContentDescription("Amount").performTextInput("500")
@@ -401,7 +401,8 @@ class ScreenRenderTest {
         letTypingSettle()
         shoot("light-quick-add-form")
         tapText("Save expense")
-        compose.onNodeWithText("Seafood dinner").assertIsDisplayed()
+        compose.onNodeWithText("Seafood dinner added").assertIsDisplayed()
+        tapText("View")
         shoot("light-expense")
 
         val saved = runBlocking { engine.listExpenses().getOrThrow() }.first { it.description == "Seafood dinner" }
@@ -429,7 +430,11 @@ class ScreenRenderTest {
         compose.onNode(hasSetTextAction() and hasText("What was it for?")).performTextInput("Pizza night")
         letTypingSettle()
         compose.onNodeWithText("Dining").assertIsDisplayed()
-        tapText("Split")
+        tapText("Exact amounts")
+        compose.onNodeWithContentDescription("Amount for Maya Chen").performTextInput("50")
+        letTypingSettle()
+        compose.onNodeWithText("$40.00 left to split").assertIsDisplayed()
+        shoot("light-form-exact")
         tapText("Shares")
         tapIcon("More shares for Maya Chen")
         letTypingSettle()
@@ -446,8 +451,7 @@ class ScreenRenderTest {
         compose.onAllNodesWithText("$33.00").assertCountEquals(2)
         shoot("light-form-items")
 
-        tapText("Repeats")
-        tapText("Monthly")
+        tapText("Repeat")
         shoot("light-form-repeats")
         tapText("Save recurring bill")
         letTypingSettle()

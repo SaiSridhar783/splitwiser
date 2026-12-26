@@ -25,12 +25,18 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -67,6 +73,8 @@ import com.splitwiseclone.ui.plan.RecurringScreen
 import com.splitwiseclone.ui.settings.AccountSettingsScreen
 import com.splitwiseclone.ui.settle.SettleUpScreen
 import com.splitwiseclone.ui.share.JoinGroupScreen
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 
 /**
@@ -173,6 +181,8 @@ fun SplitwiseNavHost(
     onInvitationOpened: () -> Unit = {},
 ) {
     val navController = rememberNavController()
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val destination = backStackEntry?.destination
     var refreshVersion by rememberSaveable { mutableIntStateOf(0) }
@@ -190,6 +200,8 @@ fun SplitwiseNavHost(
 
     LaunchedEffect(invitation) {
         if (invitation != null) {
+            // When the link is what started the app, Home has to be there first.
+            navController.currentBackStackEntryFlow.first()
             navController.navigate(SplitwiseRoute.JoinGroup(invitation))
             onInvitationOpened()
         }
@@ -201,6 +213,7 @@ fun SplitwiseNavHost(
     Scaffold(
         modifier = modifier,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
             if (currentTab != null && !isWide) {
                 NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
@@ -254,6 +267,13 @@ fun SplitwiseNavHost(
                     container = container,
                     refreshVersion = refreshVersion,
                     notifyDataChanged = notifyDataChanged,
+                    onMessage = { message, onView ->
+                        scope.launch {
+                            snackbar.currentSnackbarData?.dismiss()
+                            val answer = snackbar.showSnackbar(message, "View".takeIf { onView != null }, duration = SnackbarDuration.Short)
+                            if (answer == SnackbarResult.ActionPerformed) onView?.invoke()
+                        }
+                    },
                     modifier = Modifier.widthIn(max = 720.dp).fillMaxSize(),
                 )
             }
@@ -275,6 +295,8 @@ private fun AppRoutes(
     container: AppContainer,
     refreshVersion: Int,
     notifyDataChanged: () -> Unit,
+    /** Says what happened at the bottom of whatever screen is showing; [onView] adds a View button. */
+    onMessage: (message: String, onView: (() -> Unit)?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val back: () -> Unit = { navController.popBackStack() }
@@ -441,15 +463,10 @@ private fun AppRoutes(
                 quickText = route.quickText,
                 startRecurring = route.recurring,
                 onNavigateBack = back,
-                onSaved = { savedExpenseId ->
+                onSaved = { savedId, message ->
                     notifyDataChanged()
-                    if (route.expenseId != null || route.recurring || savedExpenseId == null) {
-                        navController.popBackStack()
-                    } else {
-                        navController.navigate(SplitwiseRoute.ExpenseDetail(savedExpenseId)) {
-                            popUpTo<SplitwiseRoute.AddEditExpense> { inclusive = true }
-                        }
-                    }
+                    back()
+                    onMessage(message, savedId?.let { id -> { openExpense(id) } })
                 },
             )
         }

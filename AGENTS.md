@@ -1,8 +1,9 @@
 # Splitwiser
 
-Android app for splitting shared costs. Kotlin/Compose UI over a pure-Rust engine that owns all data
-and all money maths. Everything lives in one JSON file on the phone and works offline. Groups the user
-chooses to share are also kept in Cloud Firestore, so that others can use them from their own phones.
+Android app and website for splitting shared costs. Both are a thin UI over one pure-Rust engine that
+owns all data and all money maths. Everything lives in one JSON document on the device and works offline.
+Groups the user chooses to share are also kept in Cloud Firestore, so that others can use them from their
+own phones. iPhones use the website, added to the Home Screen.
 
 ## Layout
 
@@ -11,6 +12,9 @@ chooses to share are also kept in Cloud Firestore, so that others can use them f
 | `rust-core/` | Domain engine: splits, debts, recurrence, budgets, quick add, storage. One JSON command in, one JSON response out. |
 | `rust-core/CONTRACT.md` | The command and DTO contract. Update it with every engine API change. |
 | `rust-ffi/` | JNI and C wrapper around the core. |
+| `rust-wasm/` | The core for the browser. It keeps the state in memory; the page saves it. |
+| `web/` | The website: Preact and TypeScript, built with Bun. `src/engine.ts` runs commands and saves to localStorage, `src/sync.ts` and `src/cloud.ts` mirror the Android `cloud/` package, `src/draft.ts` is the expense form's logic, `src/screens/` has one file per page, `src/ui.tsx` the shared pieces. |
+| `firebase.json` | How the website is hosted. |
 | `app/src/main/kotlin/com/splitwiseclone/bridge/` | Kotlin side of the contract: DTOs, `SplitwiseEngine`, `RustJniEngine`. |
 | `app/.../cloud/` | Shared groups: `GroupSync` carries records between the engine and `GroupCloud` (Firestore, Google sign-in). |
 | `firestore.rules` | Who may read and write online. Has to be published by hand in the Firebase console. |
@@ -37,8 +41,17 @@ chooses to share are also kept in Cloud Firestore, so that others can use them f
 - Adding an engine command touches: `models.rs` (enum + DTOs), `service.rs`, `CONTRACT.md`,
   `EngineModels.kt`, `SplitwiseEngine.kt`, `RustJniEngine.kt`, `FakeSplitwiseEngine.kt`.
 
+- Engine errors are shown to people as they are, so they are written for them: "₹50.00 left to split",
+  never field names or minor units.
+- The website and the Android app show the same things in the same words. Change both, or say why not.
+- In the browser another tab can change the data. `run()` in `web/src/engine.ts` checks for that before
+  every command; never keep engine results around outside `useQuery`.
+
 ## UI conventions
 
+- The things people do every time are open on the page and take one tap. No accordions. Only what most
+  expenses do without (repeats, a note, a receipt) waits behind a chip.
+- After saving, people return to where they were, with a short message that can take them to the result.
 - Colour means direction of money: green is coming to you, coral is what you owe. Everything else is
   neutral ink. Do not use green or coral for decoration, buttons or categories.
 - Direction is always written in words as well ("owes you", "you owe"), never colour alone.
@@ -55,6 +68,19 @@ chooses to share are also kept in Cloud Firestore, so that others can use them f
 
 ## Commands
 
+Website, from `web/`:
+
+```powershell
+bun install
+bun run engine      # compile the engine for the browser; needs `cargo install wasm-bindgen-cli`, same version as in Cargo.lock
+bun run dev         # http://localhost:4173, rebuilds on changes
+bun test            # money, expense form, and sync against a pretend server, all with the real engine
+bun run check       # types
+bun run deploy      # build and put online; needs `bunx firebase-tools login` once
+```
+
+Engine and Android:
+
 ```powershell
 cargo test --workspace                     # engine tests
 cargo build -p splitwise-ffi               # engine for this computer, needed by ScreenRenderTest
@@ -70,8 +96,12 @@ client ID. Without the file the app builds and simply does not offer sharing.
 `assembleBeta` makes the APK to hand to friends: minified, same application ID as debug. All APKs people
 install must be signed with the same key, or Android refuses the update and Google sign-in fails.
 
+Invitations are links: `https://<project>.firebaseapp.com/join#<code>`. Android opens them in the app
+because `web/public/.well-known/assetlinks.json` names its signing certificate; a different key needs its
+SHA-256 there. The site has to stay on `firebaseapp.com`: Google sign-in is set up for that address only.
+
 `GroupSyncTest` runs several real engines against `PretendServer`, which follows the same rules as
-`firestore.rules`. Keep the two in step. `ScreenRenderTest` drives the real screens against the real engine and saves a picture of each to
+`firestore.rules`. Keep the two in step, along with `web/test/pretend-cloud.ts`. `ScreenRenderTest` drives the real screens against the real engine and saves a picture of each to
 `app/build/screens`. Look at those after any UI change. It is skipped if the host engine is not built.
 A dialog containing a text field never goes idle under Robolectric; capture it with `shootFormDialog`.
 Text inside `BalanceText` and the floating buttons is exposed as a content description, not as text.
@@ -85,6 +115,9 @@ The test build reads the same variable. Toolchain setup is in `docs/ENVIRONMENT_
   on the phone; the JSON backup is the way to move them.
 - Whoever has a group's code can read and change it. There is no way yet to change a code or lock
   someone out.
+- The website has no app lock and cannot remind you or add recurring bills while it is closed; it catches up
+  when opened. Its data belongs to one browser, and on an iPhone Safari and the Home Screen app keep
+  separate copies. Shared groups come back in either by signing in.
 - When two people edit the same expense, the later edit replaces the earlier one as a whole.
 - `join_group_by_invite` and `Group.invite_code` are leftovers from before sharing and are not used.
 - Exchange rates are typed in by the user; the defaults are approximate.

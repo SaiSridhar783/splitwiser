@@ -264,7 +264,7 @@ function Split({ preview, ...props }: EditorProps & { preview: Resolved | string
     <Part label="Split">
       <Choices
         options={(Object.keys(splitModes) as SplitMode[]).map((value) => ({ value, label: splitModes[value] }))}
-        selected={draft.mode} onSelect={(mode) => onChange({ mode })} scroll
+        selected={draft.mode} onSelect={(mode) => onChange({ mode })}
       />
       {draft.mode === "adjustment" && (
         <p class="muted small">Split equally, then add to or take from anyone's part. Use a minus sign for less.</p>

@@ -382,3 +382,5 @@ dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 .still-to-do { font-size: 0.875rem; font-weight: 500; color: var(--muted); }
 .stack > .card + .card { margin-top: 0; }
 .pick:has(.small-input, .stepper) { min-height: 54px; }
+:has(> .fab) > .toast-area, :has(.fab) > .toast-area { bottom: calc(var(--tabs) + 84px + env(safe-area-inset-bottom)); }
+.dialog-body > * { flex: none; }
