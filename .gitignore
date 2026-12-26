@@ -34,3 +34,6 @@ desktop.ini
 
 # Kotlin compiler sessions
 .kotlin/
+
+# Firebase project settings, downloaded from the Firebase console
+app/google-services.json

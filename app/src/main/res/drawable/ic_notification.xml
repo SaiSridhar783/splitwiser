@@ -6,23 +6,19 @@
     android:viewportHeight="24"
     android:tint="#FFFFFF">
 
-    <!-- Minimalist monochrome split-coin mark matching launcher icon -->
+    <!-- The split coin, drawn for the status bar. -->
     <path
-        android:pathData="M 7.58,12.32 L 4.21,15.69 A 8.62,8.62 0 0 1 15.69,4.21 L 12.32,7.58"
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M 15.68,2.41 A 7.7,7.7 0 0 0 8.46,16.00 Z"
         android:strokeColor="#FFFFFFFF"
-        android:strokeWidth="2.36"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round" />
-
-    <path
-        android:pathData="M 16.42,11.68 L 19.79,8.31 A 8.62,8.62 0 0 1 8.31,19.79 L 11.68,16.42"
-        android:strokeColor="#FFFFFFFF"
-        android:strokeWidth="2.36"
-        android:strokeLineCap="round"
+        android:strokeWidth="0.8"
         android:strokeLineJoin="round" />
 
     <path
         android:fillColor="#FFFFFFFF"
-        android:pathData="M 12,10 A 2,2 0 1 0 12,14 A 2,2 0 1 0 12,10 Z" />
+        android:pathData="M 15.54,8.00 A 7.7,7.7 0 0 1 8.32,21.59 Z"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="0.8"
+        android:strokeLineJoin="round" />
 
 </vector>

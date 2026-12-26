@@ -13,8 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material3.Button
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -30,13 +28,22 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.splitwiseclone.cloud.SyncWorker
 import com.splitwiseclone.ui.components.ErrorBanner
+import com.splitwiseclone.ui.components.IconTile
+import com.splitwiseclone.ui.components.PrimaryButton
 import com.splitwiseclone.ui.navigation.SplitwiseNavHost
 import com.splitwiseclone.ui.theme.SplitwiseCloneTheme
 import com.splitwiseclone.ui.theme.ThemeMode
-import java.time.LocalDate
 
 class MainActivity : AppCompatActivity() {
+
+    override fun onStop() {
+        super.onStop()
+        // An edit made just before leaving may not have been sent yet.
+        val sync = (application as SplitwiseApp).container.sync
+        if (sync.groups.value.isNotEmpty()) SyncWorker.schedule(this)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -54,7 +61,6 @@ class MainActivity : AppCompatActivity() {
             var lockError by rememberSaveable { mutableStateOf<String?>(null) }
             var initialCheckDone by rememberSaveable { mutableStateOf(false) }
             var autoPrompted by rememberSaveable { mutableStateOf(false) }
-            var recurringChecked by rememberSaveable { mutableStateOf(false) }
 
             // Once DataStore emits the initial app-lock setting, determine initial lock state.
             LaunchedEffect(appLockEnabled) {
@@ -88,11 +94,12 @@ class MainActivity : AppCompatActivity() {
 
             val needsLock = initialCheckDone && appLockEnabled == true && !isUnlocked
 
-            // Silently check and materialize any due recurring expenses only after unlock.
-            LaunchedEffect(initialCheckDone, needsLock) {
-                if (initialCheckDone && !needsLock && !recurringChecked) {
-                    recurringChecked = true
-                    container.engine.generateDueRecurring(LocalDate.now().toString())
+            // Reminders are on by default, so make sure the background check is actually scheduled.
+            LaunchedEffect(Unit) {
+                container.engine.getSettings().onSuccess { settings ->
+                    if (settings.remindersEnabled) {
+                        container.reminderScheduler.scheduleRecurringCheck(settings.reminderIntervalHours)
+                    }
                 }
             }
 
@@ -134,12 +141,7 @@ private fun AppLockGate(
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Icon(
-            imageVector = Icons.Default.Lock,
-            contentDescription = stringResource(R.string.app_lock_title),
-            modifier = Modifier.size(64.dp),
-            tint = MaterialTheme.colorScheme.primary,
-        )
+        IconTile(icon = Icons.Default.Lock, size = 72.dp)
         Spacer(modifier = Modifier.height(20.dp))
         Text(
             text = stringResource(R.string.app_lock_title),
@@ -159,8 +161,6 @@ private fun AppLockGate(
             ErrorBanner(message = errorMessage)
         }
         Spacer(modifier = Modifier.height(24.dp))
-        Button(onClick = onUnlockClick) {
-            Text(text = stringResource(R.string.app_lock_button))
-        }
+        PrimaryButton(text = stringResource(R.string.app_lock_button), onClick = onUnlockClick)
     }
 }

@@ -1,7 +1,7 @@
 package com.splitwiseclone.bridge
 
 /**
- * Clean async interface over all 55 `splitwise-core` commands.
+ * Clean async interface over all 62 `splitwise-core` commands.
  * Production uses [RustJniEngine] (dispatched on `Dispatchers.IO`); unit tests use fakes.
  */
 interface SplitwiseEngine {
@@ -73,6 +73,17 @@ interface SplitwiseEngine {
     suspend fun updateSettlement(request: UpdateSettlementRequest): Result<Settlement>
     suspend fun deleteSettlement(id: String): Result<DeleteAck>
     suspend fun listSettlements(request: ListSettlementsRequest = ListSettlementsRequest()): Result<List<Settlement>>
+    suspend fun settleFriend(request: SettleFriendRequest): Result<List<Settlement>>
+    suspend fun buildQr(text: String): Result<QrCode>
+
+    // Quick add
+    suspend fun parseQuickAdd(text: String, todayDate: String): Result<QuickAddDraft>
+    suspend fun suggestCategory(description: String): Result<CategorySuggestion>
+
+    // Budgets
+    suspend fun listBudgets(month: String): Result<List<BudgetStatus>>
+    suspend fun setBudget(request: SetBudgetRequest): Result<Budget>
+    suspend fun deleteBudget(id: String): Result<DeleteAck>
 
     // Activity & Insights
     suspend fun listActivity(request: ListActivityRequest = ListActivityRequest()): Result<List<ActivityItem>>
@@ -82,4 +93,21 @@ interface SplitwiseEngine {
     suspend fun exportCsv(request: ExportCsvRequest = ExportCsvRequest()): Result<ExportFileResponse>
     suspend fun exportBackupJson(): Result<ExportFileResponse>
     suspend fun importBackupJson(jsonContent: String): Result<BootstrapData>
+
+    // Groups shared between phones
+    suspend fun shareGroup(groupId: String, yourName: String?): Result<SharedGroupInfo>
+    suspend fun stopSharing(groupId: String): Result<DeleteAck>
+    suspend fun listSharedGroups(): Result<List<SharedGroupInfo>>
+    suspend fun sharedChanges(groupId: String): Result<List<SharedRecord>>
+    suspend fun markSharedPushed(groupId: String, records: List<SharedRecord>): Result<Boolean>
+    suspend fun applySharedRecords(groupId: String, records: List<SharedRecord>, cursorMs: Long): Result<Boolean>
+    suspend fun previewSharedGroup(records: List<SharedRecord>): Result<SharedGroupPreview>
+    suspend fun joinSharedGroup(request: JoinSharedGroupRequest): Result<Group>
+    suspend fun findShareCode(text: String): Result<String?>
 }
+
+/** The person in [known] with this name, or a new friend if there is none yet. */
+suspend fun SplitwiseEngine.findOrAddPerson(name: String, known: List<User>): Result<User> =
+    known.firstOrNull { it.name.equals(name, ignoreCase = true) }
+        ?.let { Result.success(it) }
+        ?: addFriend(AddFriendRequest(name = name))

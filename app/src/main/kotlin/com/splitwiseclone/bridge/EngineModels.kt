@@ -7,7 +7,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonClassDiscriminator
 import kotlinx.serialization.json.JsonElement
 
-/** Shared JSON serializer configured to match `splitwise-core` CONTRACT.md v1.0.0. */
+/** Shared JSON serializer configured to match `splitwise-core` CONTRACT.md v1.1.0. */
 @OptIn(ExperimentalSerializationApi::class)
 val SplitwiseJson: Json = Json {
     ignoreUnknownKeys = true
@@ -152,7 +152,7 @@ data class User(
 
 @Serializable
 data class AppSettings(
-    @SerialName("default_currency") val defaultCurrency: String = "USD",
+    @SerialName("default_currency") val defaultCurrency: String = "INR",
     @SerialName("theme_mode") val themeMode: EngineThemeMode = EngineThemeMode.SYSTEM,
     @SerialName("app_lock_enabled") val appLockEnabled: Boolean = false,
     @SerialName("reminders_enabled") val remindersEnabled: Boolean = true,
@@ -382,6 +382,49 @@ data class RecurringRule(
     @SerialName("created_by") val createdBy: String = "",
     @SerialName("created_at") val createdAt: String = "",
     @SerialName("updated_at") val updatedAt: String = "",
+)
+
+/** Monthly limit on your own share of spending. A null [category] covers everything. */
+@Serializable
+data class Budget(
+    val id: String,
+    val category: ExpenseCategory? = null,
+    @SerialName("amount_minor") val amountMinor: Long,
+    val currency: String,
+)
+
+@Serializable
+data class BudgetStatus(
+    val budget: Budget,
+    val month: String,
+    @SerialName("spent_minor") val spentMinor: Long = 0,
+    @SerialName("remaining_minor") val remainingMinor: Long = 0,
+    @SerialName("used_bp") val usedBp: Long = 0,
+)
+
+@Serializable
+data class QuickAddDraft(
+    val description: String = "",
+    @SerialName("amount_minor") val amountMinor: Long? = null,
+    val currency: String,
+    val category: ExpenseCategory = ExpenseCategory.GENERAL,
+    val date: String,
+    @SerialName("group_id") val groupId: String? = null,
+    @SerialName("participant_ids") val participantIds: List<String> = emptyList(),
+    @SerialName("payer_id") val payerId: String,
+    @SerialName("unmatched_names") val unmatchedNames: List<String> = emptyList(),
+)
+
+@Serializable
+data class CategorySuggestion(
+    val category: ExpenseCategory? = null,
+)
+
+/** Square QR matrix, row by row, `1` for dark modules. Has no quiet zone. */
+@Serializable
+data class QrCode(
+    val size: Int,
+    val modules: String,
 )
 
 @Serializable
@@ -824,6 +867,42 @@ data class UpdateSettlementRequest(
 )
 
 @Serializable
+data class SettleFriendRequest(
+    @SerialName("friend_id") val friendId: String,
+    @SerialName("payment_method") val paymentMethod: PaymentMethod,
+    val date: String,
+    val note: String? = null,
+)
+
+@Serializable
+data class ListBudgetsRequest(
+    val month: String,
+)
+
+@Serializable
+data class SetBudgetRequest(
+    val category: ExpenseCategory? = null,
+    @SerialName("amount_minor") val amountMinor: Long,
+    val currency: String,
+)
+
+@Serializable
+data class SuggestCategoryRequest(
+    val description: String,
+)
+
+@Serializable
+data class ParseQuickAddRequest(
+    val text: String,
+    @SerialName("today_date") val todayDate: String,
+)
+
+@Serializable
+data class BuildQrRequest(
+    val text: String,
+)
+
+@Serializable
 data class ListSettlementsRequest(
     @SerialName("group_id") val groupId: String? = null,
     @SerialName("friend_id") val friendId: String? = null,
@@ -857,3 +936,83 @@ data class ExportCsvRequest(
 data class ImportBackupJsonRequest(
     @SerialName("json_content") val jsonContent: String,
 )
+
+// ── Groups shared between phones ─────────────────────────────────────────────
+
+@Serializable
+enum class SharedRecordKind(val wire: String) {
+    @SerialName("group") GROUP("group"),
+    @SerialName("member") MEMBER("member"),
+    @SerialName("expense") EXPENSE("expense"),
+    @SerialName("settlement") SETTLEMENT("settlement"),
+}
+
+/** One piece of a shared group. [body] is the engine's own JSON; nothing in Kotlin looks inside. */
+@Serializable
+data class SharedRecord(
+    val id: String,
+    val kind: SharedRecordKind,
+    val version: Long,
+    val by: String,
+    val body: String,
+)
+
+@Serializable
+data class SharedGroupInfo(
+    @SerialName("group_id") val groupId: String,
+    val code: String,
+    @SerialName("self_member_id") val selfMemberId: String,
+    @SerialName("cursor_ms") val cursorMs: Long = 0L,
+    @SerialName("joined_count") val joinedCount: Int = 0,
+)
+
+@Serializable
+data class SharedMember(
+    val id: String,
+    val name: String,
+    @SerialName("avatar_color") val avatarColor: String,
+    val joined: Boolean,
+)
+
+@Serializable
+data class SharedGroupPreview(
+    @SerialName("group_id") val groupId: String,
+    val name: String,
+    val members: List<SharedMember>,
+    @SerialName("already_joined") val alreadyJoined: Boolean,
+    @SerialName("suggested_member_id") val suggestedMemberId: String? = null,
+)
+
+@Serializable
+data class ShareGroupRequest(
+    @SerialName("group_id") val groupId: String,
+    @SerialName("your_name") val yourName: String? = null,
+)
+
+@Serializable
+data class SharedGroupRequest(@SerialName("group_id") val groupId: String)
+
+@Serializable
+data class SharedRecordsRequest(
+    @SerialName("group_id") val groupId: String,
+    val records: List<SharedRecord>,
+    @SerialName("cursor_ms") val cursorMs: Long = 0L,
+)
+
+@Serializable
+data class JoinSharedGroupRequest(
+    val code: String,
+    val records: List<SharedRecord>,
+    @SerialName("member_id") val memberId: String? = null,
+    @SerialName("your_name") val yourName: String? = null,
+    @SerialName("cursor_ms") val cursorMs: Long,
+)
+
+@Serializable
+data class SharedRecordsResult(val changed: Boolean)
+
+@Serializable
+data class FindShareCodeRequest(val text: String)
+
+@Serializable
+data class FindShareCodeResult(val code: String? = null)

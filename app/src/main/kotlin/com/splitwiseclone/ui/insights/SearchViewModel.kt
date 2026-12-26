@@ -36,7 +36,7 @@ data class SearchUiState(
     val groups: List<GroupSummary> = emptyList(),
     val friends: List<User> = emptyList(),
     val currencies: List<CurrencyInfo> = emptyList(),
-    val defaultCurrency: String = "USD",
+    val defaultCurrency: String = "INR",
     val currentUserId: String = "",
 ) {
     val activeFilterCount: Int

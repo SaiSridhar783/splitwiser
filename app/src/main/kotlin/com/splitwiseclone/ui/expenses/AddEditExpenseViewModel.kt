@@ -18,6 +18,7 @@ import com.splitwiseclone.bridge.ItemizedReceiptInput
 import com.splitwiseclone.bridge.MoneyFormatter
 import com.splitwiseclone.bridge.PercentSplitItem
 import com.splitwiseclone.bridge.PreviewSplitRequest
+import com.splitwiseclone.bridge.QuickAddDraft
 import com.splitwiseclone.bridge.RecurrenceFrequency
 import com.splitwiseclone.bridge.SharesSplitItem
 import com.splitwiseclone.bridge.SplitInput
@@ -26,7 +27,12 @@ import com.splitwiseclone.bridge.SplitPreviewResponse
 import com.splitwiseclone.bridge.SplitwiseEngine
 import com.splitwiseclone.bridge.UpdateExpenseRequest
 import com.splitwiseclone.bridge.User
+import com.splitwiseclone.bridge.findOrAddPerson
 import com.splitwiseclone.platform.ReceiptStorage
+import java.math.BigDecimal
+import java.math.RoundingMode
+import java.time.LocalDate
+import java.util.UUID
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,10 +40,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.math.BigDecimal
-import java.math.RoundingMode
-import java.time.LocalDate
-import java.util.UUID
 
 data class ItemizedLineDraft(
     val localId: String = UUID.randomUUID().toString(),
@@ -61,8 +63,10 @@ data class AddEditExpenseUiState(
     val participants: List<User> = emptyList(),
     val description: String = "",
     val amountText: String = "",
-    val currency: String = "USD",
+    val currency: String = "INR",
     val category: ExpenseCategory = ExpenseCategory.GENERAL,
+    /** True once you pick a category yourself, so typing no longer changes it. */
+    val categoryChosen: Boolean = false,
     val date: String = LocalDate.now().toString(),
     val notes: String = "",
     val receiptUri: String? = null,
@@ -87,6 +91,7 @@ data class AddEditExpenseUiState(
     val hasEndDate: Boolean = false,
     val recurrenceEndDate: String = "",
     val errorMessage: String? = null,
+    val notice: String? = null,
 )
 
 class AddEditExpenseViewModel(
@@ -95,6 +100,9 @@ class AddEditExpenseViewModel(
     private val expenseId: String?,
     private val initialGroupId: String?,
     private val initialFriendId: String?,
+    private val duplicateOf: String? = null,
+    private val quickText: String? = null,
+    startRecurring: Boolean = false,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
@@ -102,11 +110,13 @@ class AddEditExpenseViewModel(
             isEditing = expenseId != null,
             expenseId = expenseId,
             selectedGroupId = initialGroupId,
+            isRecurring = startRecurring,
         ),
     )
     val uiState: StateFlow<AddEditExpenseUiState> = _uiState.asStateFlow()
 
     private var previewJob: Job? = null
+    private var categoryJob: Job? = null
     private var originalReceiptUri: String? = null
     private val sessionReceiptUris = mutableSetOf<String>()
 
@@ -136,8 +146,10 @@ class AddEditExpenseViewModel(
             val currencies = bootstrap.currencies
             val defaultCurrency = bootstrap.settings.defaultCurrency
 
-            if (expenseId != null) {
-                val expenseResult = engine.getExpense(expenseId)
+            // A duplicate starts from the same details, but saves as a new expense dated today.
+            val sourceId = expenseId ?: duplicateOf
+            if (sourceId != null) {
+                val expenseResult = engine.getExpense(sourceId)
                 val expense = expenseResult.getOrNull()
                 if (expense == null) {
                     _uiState.update {
@@ -150,7 +162,7 @@ class AddEditExpenseViewModel(
                     return@launch
                 }
 
-                originalReceiptUri = expense.receiptUri
+                if (expenseId != null) originalReceiptUri = expense.receiptUri
                 val groupMembers = if (expense.groupId != null) {
                     engine.getGroupDetail(expense.groupId).getOrNull()?.members.orEmpty()
                 } else {
@@ -238,9 +250,10 @@ class AddEditExpenseViewModel(
                         amountText = MoneyFormatter.toPlainDecimal(expense.totalMinor, expense.currency, digits),
                         currency = expense.currency,
                         category = expense.category,
-                        date = expense.date,
+                        categoryChosen = true,
+                        date = if (expenseId != null) expense.date else LocalDate.now().toString(),
                         notes = expense.notes,
-                        receiptUri = expense.receiptUri,
+                        receiptUri = if (expenseId != null) expense.receiptUri else null,
                         isMultiPayer = expense.payers.size > 1,
                         singlePayerId = expense.payers.firstOrNull()?.userId ?: currentUser.id,
                         payerAmountTexts = payerTexts,
@@ -261,7 +274,8 @@ class AddEditExpenseViewModel(
                 }
                 schedulePreview()
             } else {
-                val targetGroupId = initialGroupId
+                val draft = quickText?.let { engine.parseQuickAdd(it, LocalDate.now().toString()).getOrNull() }
+                val targetGroupId = initialGroupId ?: draft?.groupId
                 val selectedGroup = targetGroupId?.let { id -> groups.find { it.group.id == id }?.group }
                 val groupMembers = if (targetGroupId != null) {
                     engine.getGroupDetail(targetGroupId).getOrNull()?.members.orEmpty()
@@ -274,15 +288,18 @@ class AddEditExpenseViewModel(
                         add(currentUser)
                         allFriends.find { it.id == initialFriendId }?.let(::add)
                     }
-                    else -> buildList {
-                        add(currentUser)
-                        allFriends.firstOrNull()?.let(::add)
-                    }
+                    draft != null -> listOf(currentUser) + allFriends.filter { it.id in draft.participantIds }
+                    else -> listOf(currentUser)
                 }.distinctBy { it.id }
 
-                val currency = selectedGroup?.defaultCurrency ?: defaultCurrency
-                val splitMode = selectedGroup?.defaultSplitMode ?: SplitMode.EQUAL
+                val currency = draft?.currency ?: selectedGroup?.defaultCurrency ?: defaultCurrency
                 val participantIds = participants.map { it.id }.toSet()
+                val sharingIds = draft?.participantIds?.toSet() ?: participantIds
+                // Naming only some of a group means "split between these", which is an equal split.
+                val splitMode = when {
+                    sharingIds != participantIds -> SplitMode.EQUAL
+                    else -> selectedGroup?.defaultSplitMode ?: SplitMode.EQUAL
+                }
 
                 _uiState.update {
                     it.copy(
@@ -293,17 +310,35 @@ class AddEditExpenseViewModel(
                         currencies = currencies,
                         selectedGroupId = targetGroupId,
                         participants = participants,
+                        description = draft?.description.orEmpty(),
+                        amountText = draft?.amountMinor?.let { minor ->
+                            MoneyFormatter.toPlainDecimal(minor, currency, currencyDigits(currency, currencies))
+                        }.orEmpty(),
+                        category = draft?.category ?: it.category,
+                        date = draft?.date ?: it.date,
+                        notice = draft?.let(::unplacedNames),
                         currency = currency,
                         splitMode = splitMode,
-                        singlePayerId = currentUser.id,
-                        equalParticipantIds = participantIds,
+                        singlePayerId = draft?.payerId ?: currentUser.id,
+                        equalParticipantIds = sharingIds,
                         shareWeightTexts = participants.associate { p -> p.id to "1" },
                         itemizedLines = listOf(ItemizedLineDraft(assignedUserIds = participantIds)),
                     )
                 }
+                schedulePreview()
             }
         }
     }
+
+    private fun unplacedNames(draft: QuickAddDraft): String? =
+        draft.unmatchedNames.takeIf { it.isNotEmpty() }?.let { names ->
+            val who = names.joinToString(" and ")
+            if (draft.groupId != null) {
+                "$who could not be matched to someone in this group. Check who is included."
+            } else {
+                "$who could not be matched to a friend. Check who is included."
+            }
+        }
 
     fun selectGroup(groupId: String?) {
         if (groupId == _uiState.value.selectedGroupId) return
@@ -318,7 +353,6 @@ class AddEditExpenseViewModel(
                     initialFriendId?.let { fid ->
                         _uiState.value.allFriends.find { it.id == fid }?.let(::add)
                     }
-                    if (size == 1) _uiState.value.allFriends.firstOrNull()?.let(::add)
                 }.distinctBy { it.id }
             }
             val group = groupId?.let { id -> _uiState.value.groups.find { it.group.id == id }?.group }
@@ -341,6 +375,27 @@ class AddEditExpenseViewModel(
                 )
             }
             schedulePreview()
+        }
+    }
+
+    /** Includes someone by name, making them a friend first if they are new. */
+    fun addPerson(name: String) {
+        viewModelScope.launch {
+            engine.findOrAddPerson(name, _uiState.value.allFriends).fold(
+                onSuccess = { person ->
+                    _uiState.update { state ->
+                        if (state.allFriends.any { it.id == person.id }) {
+                            state
+                        } else {
+                            state.copy(allFriends = state.allFriends + person)
+                        }
+                    }
+                    if (_uiState.value.participants.none { it.id == person.id }) toggleNonGroupFriend(person)
+                },
+                onFailure = { err ->
+                    _uiState.update { it.copy(errorMessage = err.message ?: "Could not add $name.") }
+                },
+            )
         }
     }
 
@@ -375,6 +430,18 @@ class AddEditExpenseViewModel(
 
     fun updateDescription(value: String) {
         _uiState.update { it.copy(description = value, errorMessage = null) }
+        if (!_uiState.value.categoryChosen) suggestCategory(value)
+    }
+
+    private fun suggestCategory(description: String) {
+        categoryJob?.cancel()
+        categoryJob = viewModelScope.launch {
+            delay(250)
+            val suggestion = engine.suggestCategory(description).getOrNull()?.category
+            _uiState.update {
+                if (it.categoryChosen) it else it.copy(category = suggestion ?: ExpenseCategory.GENERAL)
+            }
+        }
     }
 
     fun updateAmountText(value: String) {
@@ -388,7 +455,7 @@ class AddEditExpenseViewModel(
     }
 
     fun updateCategory(category: ExpenseCategory) {
-        _uiState.update { it.copy(category = category) }
+        _uiState.update { it.copy(category = category, categoryChosen = true) }
     }
 
     fun updateDate(dateIso: String) {
@@ -661,6 +728,10 @@ class AddEditExpenseViewModel(
         _uiState.update { it.copy(errorMessage = null) }
     }
 
+    fun clearNotice() {
+        _uiState.update { it.copy(notice = null) }
+    }
+
     // ── Live Engine Preview & Save ────────────────────────────────────────────
 
     private fun schedulePreview() {
@@ -795,7 +866,7 @@ class AddEditExpenseViewModel(
         val state = _uiState.value
         val description = state.description.trim()
         if (description.isEmpty()) {
-            _uiState.update { it.copy(errorMessage = "Please enter an expense description.") }
+            _uiState.update { it.copy(errorMessage = "Say what this was for.") }
             return
         }
 
@@ -834,7 +905,7 @@ class AddEditExpenseViewModel(
                 val parsed = MoneyFormatter.parseToMinorUnits(state.amountText, state.currency, digits)
                 if (parsed == null || parsed <= 0L) {
                     _uiState.update {
-                        it.copy(isSaving = false, errorMessage = "Enter a valid amount greater than 0.")
+                        it.copy(isSaving = false, errorMessage = "Enter an amount above 0.")
                     }
                     return@launch
                 }
@@ -1111,6 +1182,9 @@ class AddEditExpenseViewModel(
             expenseId: String?,
             initialGroupId: String?,
             initialFriendId: String?,
+            duplicateOf: String?,
+            quickText: String?,
+            startRecurring: Boolean,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
@@ -1120,6 +1194,9 @@ class AddEditExpenseViewModel(
                     expenseId = expenseId,
                     initialGroupId = initialGroupId,
                     initialFriendId = initialFriendId,
+                    duplicateOf = duplicateOf,
+                    quickText = quickText,
+                    startRecurring = startRecurring,
                 ) as T
         }
     }

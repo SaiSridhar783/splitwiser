@@ -1,0 +1,38 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Knowing a group's 24-letter code is what lets someone in. Groups cannot be listed or searched.
+    match /groups/{code}/records/{id} {
+      allow read: if hasAccount() && code.size() == 24;
+      allow create: if hasAccount() && code.size() == 24 && isRecord(request.resource.data);
+      // Only a newer version may replace an older one, whichever phone it comes from.
+      allow update: if hasAccount() && code.size() == 24 && isRecord(request.resource.data)
+        && request.resource.data.version > resource.data.version;
+    }
+
+    // The groups someone is in, so that they come back on a new phone. Only for that person.
+    match /users/{uid}/groups/{code} {
+      allow read, delete: if hasAccount() && request.auth.uid == uid;
+      allow create, update: if hasAccount() && request.auth.uid == uid && code.size() == 24
+        && request.resource.data.keys().hasOnly(['member'])
+        && request.resource.data.member is string && request.resource.data.member.size() < 100;
+    }
+
+    function hasAccount() {
+      return request.auth != null && request.auth.token.firebase.sign_in_provider == 'google.com';
+    }
+
+    function isRecord(data) {
+      return data.keys().hasAll(['kind', 'version', 'by', 'body', 'at'])
+        && data.keys().hasOnly(['kind', 'version', 'by', 'body', 'at'])
+        && data.kind in ['group', 'member', 'expense', 'settlement']
+        && data.version is int
+        // A version from far in the future could never be replaced.
+        && data.version < request.time.toMillis() + 86400000
+        && data.by is string && data.by.size() < 100
+        && data.body is string && data.body.size() <= 100000
+        && data.at == request.time;
+    }
+  }
+}

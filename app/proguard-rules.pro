@@ -35,3 +35,7 @@
 # Biometric & WorkManager safety
 -keep class androidx.work.** { *; }
 -keep class androidx.biometric.** { *; }
+
+# Sign in with Google finds this provider by name.
+-if class androidx.credentials.CredentialManager
+-keep class androidx.credentials.playservices.** { *; }

@@ -4,11 +4,12 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.core.content.FileProvider
+import com.splitwiseclone.BuildConfig
 import com.splitwiseclone.R
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Handles writing and sharing CSV exports, JSON backups, receipts, and group invite text,
@@ -60,6 +61,15 @@ class ExportShareHelper(private val context: Context) {
     suspend fun shareJson(fileName: String, jsonContent: String): Result<Unit> =
         shareFile(fileName, jsonContent, MIME_JSON, context.getString(R.string.share_export_title))
 
+    /** Offers this app's own install file, for friends who do not have it yet. */
+    suspend fun shareApp(): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val copy = File(exportsDir, "Splitwiser-${BuildConfig.VERSION_NAME}.apk")
+            File(context.applicationInfo.sourceDir).copyTo(copy, overwrite = true)
+            FileProvider.getUriForFile(context, authority, copy)
+        }
+    }.mapCatching { shareUri(it, MIME_APK, title = "Send Splitwiser").getOrThrow() }
+
     /** Launches the Android share sheet for an existing file URI and MIME type. */
     fun shareUri(uri: Uri, mimeType: String, title: String = context.getString(R.string.share_export_title)): Result<Unit> =
         runCatching {
@@ -110,5 +120,6 @@ class ExportShareHelper(private val context: Context) {
         const val MIME_CSV = "text/csv"
         const val MIME_JSON = "application/json"
         const val MIME_PLAIN = "text/plain"
+        const val MIME_APK = "application/vnd.android.package-archive"
     }
 }

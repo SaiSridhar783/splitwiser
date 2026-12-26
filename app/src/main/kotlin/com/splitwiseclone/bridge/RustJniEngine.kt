@@ -330,6 +330,107 @@ class RustJniEngine(
             ListSerializer(Settlement.serializer()),
         )
 
+    override suspend fun settleFriend(request: SettleFriendRequest): Result<List<Settlement>> =
+        callPayload(
+            "settle_friend",
+            request,
+            SettleFriendRequest.serializer(),
+            ListSerializer(Settlement.serializer()),
+        )
+
+    override suspend fun buildQr(text: String): Result<QrCode> =
+        callPayload("build_qr", BuildQrRequest(text), BuildQrRequest.serializer(), QrCode.serializer())
+
+    // ── Groups shared between phones ─────────────────────────────────────────
+
+    override suspend fun shareGroup(groupId: String, yourName: String?): Result<SharedGroupInfo> =
+        callPayload(
+            "share_group",
+            ShareGroupRequest(groupId, yourName),
+            ShareGroupRequest.serializer(),
+            SharedGroupInfo.serializer(),
+        )
+
+    override suspend fun stopSharing(groupId: String): Result<DeleteAck> =
+        callPayload("stop_sharing", SharedGroupRequest(groupId), SharedGroupRequest.serializer(), DeleteAck.serializer())
+
+    override suspend fun listSharedGroups(): Result<List<SharedGroupInfo>> =
+        callUnit("list_shared_groups", ListSerializer(SharedGroupInfo.serializer()))
+
+    override suspend fun sharedChanges(groupId: String): Result<List<SharedRecord>> =
+        callPayload(
+            "shared_changes",
+            SharedGroupRequest(groupId),
+            SharedGroupRequest.serializer(),
+            ListSerializer(SharedRecord.serializer()),
+        )
+
+    override suspend fun markSharedPushed(groupId: String, records: List<SharedRecord>): Result<Boolean> =
+        sendRecords("mark_shared_pushed", SharedRecordsRequest(groupId, records))
+
+    override suspend fun applySharedRecords(
+        groupId: String,
+        records: List<SharedRecord>,
+        cursorMs: Long,
+    ): Result<Boolean> = sendRecords("apply_shared_records", SharedRecordsRequest(groupId, records, cursorMs))
+
+    private suspend fun sendRecords(cmd: String, request: SharedRecordsRequest): Result<Boolean> =
+        callPayload(cmd, request, SharedRecordsRequest.serializer(), SharedRecordsResult.serializer())
+            .map { it.changed }
+
+    override suspend fun previewSharedGroup(records: List<SharedRecord>): Result<SharedGroupPreview> =
+        callPayload(
+            "preview_shared_group",
+            SharedRecordsRequest(groupId = "", records = records),
+            SharedRecordsRequest.serializer(),
+            SharedGroupPreview.serializer(),
+        )
+
+    override suspend fun joinSharedGroup(request: JoinSharedGroupRequest): Result<Group> =
+        callPayload("join_shared_group", request, JoinSharedGroupRequest.serializer(), Group.serializer())
+
+    override suspend fun findShareCode(text: String): Result<String?> =
+        callPayload(
+            "find_share_code",
+            FindShareCodeRequest(text),
+            FindShareCodeRequest.serializer(),
+            FindShareCodeResult.serializer(),
+        ).map { it.code }
+
+    // ── Quick add ─────────────────────────────────────────────────────────────
+
+    override suspend fun parseQuickAdd(text: String, todayDate: String): Result<QuickAddDraft> =
+        callPayload(
+            "parse_quick_add",
+            ParseQuickAddRequest(text, todayDate),
+            ParseQuickAddRequest.serializer(),
+            QuickAddDraft.serializer(),
+        )
+
+    override suspend fun suggestCategory(description: String): Result<CategorySuggestion> =
+        callPayload(
+            "suggest_category",
+            SuggestCategoryRequest(description),
+            SuggestCategoryRequest.serializer(),
+            CategorySuggestion.serializer(),
+        )
+
+    // ── Budgets ───────────────────────────────────────────────────────────────
+
+    override suspend fun listBudgets(month: String): Result<List<BudgetStatus>> =
+        callPayload(
+            "list_budgets",
+            ListBudgetsRequest(month),
+            ListBudgetsRequest.serializer(),
+            ListSerializer(BudgetStatus.serializer()),
+        )
+
+    override suspend fun setBudget(request: SetBudgetRequest): Result<Budget> =
+        callPayload("set_budget", request, SetBudgetRequest.serializer(), Budget.serializer())
+
+    override suspend fun deleteBudget(id: String): Result<DeleteAck> =
+        callPayload("delete_budget", IdRequest(id), IdRequest.serializer(), DeleteAck.serializer())
+
     // ── Activity & Insights ───────────────────────────────────────────────────
 
     override suspend fun listActivity(request: ListActivityRequest): Result<List<ActivityItem>> =

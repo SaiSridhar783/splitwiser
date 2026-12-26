@@ -2,6 +2,7 @@ package com.splitwiseclone.ui.theme
 
 import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -21,6 +22,7 @@ enum class ThemeMode {
     DARK,
 }
 
+/** Colours Material has no slot for. */
 @Immutable
 data class SplitwiseExtendedColors(
     val owedColor: Color,
@@ -28,106 +30,100 @@ data class SplitwiseExtendedColors(
     val oweColor: Color,
     val oweContainer: Color,
     val settledColor: Color,
-    val brandEmerald: Color,
-    val brandTeal: Color,
-    val brandCoral: Color,
     val warningColor: Color,
-    val cardBorder: Color,
-    val chartPalette: List<Color>,
+    val hairline: Color,
+    /** Second series in a two-series chart; the first uses ink. */
+    val chartSecondary: Color,
 )
 
 private val LightExtendedColors = SplitwiseExtendedColors(
-    owedColor = SplitwiseEmeraldDark,
-    owedContainer = Color(0xFFD9F5EE),
-    oweColor = SplitwiseCoralDark,
-    oweContainer = Color(0xFFFFE4DA),
-    settledColor = Color(0xFF64748B),
-    brandEmerald = SplitwiseEmerald,
-    brandTeal = SplitwiseTeal,
-    brandCoral = SplitwiseCoral,
-    warningColor = Color(0xFFB45309),
-    cardBorder = Color(0xFFD5E0DC),
-    chartPalette = ChartPaletteLight,
+    owedColor = LightOwed,
+    owedContainer = LightOwedFill,
+    oweColor = LightOwe,
+    oweContainer = LightOweFill,
+    settledColor = LightInkMuted,
+    warningColor = LightWarning,
+    hairline = LightHairline,
+    chartSecondary = LightInkFaint,
 )
 
 private val DarkExtendedColors = SplitwiseExtendedColors(
-    owedColor = Color(0xFF3CD6B4),
-    owedContainer = Color(0xFF0A3B31),
-    oweColor = Color(0xFFFF8A63),
-    oweContainer = Color(0xFF4C1F10),
-    settledColor = Color(0xFF94A3B8),
-    brandEmerald = SplitwiseEmerald,
-    brandTeal = Color(0xFF6AD5D8),
-    brandCoral = Color(0xFFFF8A63),
-    warningColor = Color(0xFFFBBF24),
-    cardBorder = Color(0xFF2B3532),
-    chartPalette = ChartPaletteDark,
+    owedColor = DarkOwed,
+    owedContainer = DarkOwedFill,
+    oweColor = DarkOwe,
+    oweContainer = DarkOweFill,
+    settledColor = DarkInkMuted,
+    warningColor = DarkWarning,
+    hairline = DarkHairline,
+    chartSecondary = DarkInkFaint,
 )
 
 val LocalSplitwiseColors = staticCompositionLocalOf { LightExtendedColors }
 
-private val LightColorScheme = lightColorScheme(
-    primary = LightPrimary,
-    onPrimary = LightOnPrimary,
-    primaryContainer = LightPrimaryContainer,
-    onPrimaryContainer = LightOnPrimaryContainer,
-    secondary = LightSecondary,
-    onSecondary = LightOnSecondary,
-    secondaryContainer = LightSecondaryContainer,
-    onSecondaryContainer = LightOnSecondaryContainer,
-    tertiary = LightTertiary,
-    onTertiary = LightOnTertiary,
-    tertiaryContainer = LightTertiaryContainer,
-    onTertiaryContainer = LightOnTertiaryContainer,
-    background = LightBackground,
-    onBackground = LightOnBackground,
-    surface = LightSurface,
-    onSurface = LightOnSurface,
-    surfaceVariant = LightSurfaceVariant,
-    onSurfaceVariant = LightOnSurfaceVariant,
-    surfaceContainerLowest = LightSurfaceContainerLowest,
-    surfaceContainerLow = LightSurfaceContainerLow,
-    surfaceContainer = LightSurfaceContainer,
-    surfaceContainerHigh = LightSurfaceContainerHigh,
-    surfaceContainerHighest = LightSurfaceContainerHighest,
-    outline = LightOutline,
-    outlineVariant = LightOutlineVariant,
+private val LightColorScheme: ColorScheme = lightColorScheme(
+    primary = LightInk,
+    onPrimary = Color.White,
+    primaryContainer = LightFillStrong,
+    onPrimaryContainer = LightInk,
+    secondary = LightInkMuted,
+    onSecondary = Color.White,
+    secondaryContainer = LightFill,
+    onSecondaryContainer = LightInk,
+    tertiary = LightOwed,
+    onTertiary = Color.White,
+    tertiaryContainer = LightOwedFill,
+    onTertiaryContainer = LightOwed,
+    background = LightCanvas,
+    onBackground = LightInk,
+    surface = LightCanvas,
+    onSurface = LightInk,
+    surfaceVariant = LightFill,
+    onSurfaceVariant = LightInkMuted,
+    surfaceTint = Color.Transparent,
+    surfaceContainerLowest = LightCard,
+    surfaceContainerLow = LightCard,
+    surfaceContainer = LightCard,
+    surfaceContainerHigh = LightCard,
+    surfaceContainerHighest = LightFill,
+    outline = LightInkFaint,
+    outlineVariant = LightHairline,
     error = LightError,
-    onError = LightOnError,
-    errorContainer = LightErrorContainer,
-    onErrorContainer = LightOnErrorContainer,
+    onError = Color.White,
+    errorContainer = Color(0xFFFBE4E2),
+    onErrorContainer = Color(0xFF7A1812),
 )
 
-private val DarkColorScheme = darkColorScheme(
-    primary = DarkPrimary,
-    onPrimary = DarkOnPrimary,
-    primaryContainer = DarkPrimaryContainer,
-    onPrimaryContainer = DarkOnPrimaryContainer,
-    secondary = DarkSecondary,
-    onSecondary = DarkOnSecondary,
-    secondaryContainer = DarkSecondaryContainer,
-    onSecondaryContainer = DarkOnSecondaryContainer,
-    tertiary = DarkTertiary,
-    onTertiary = DarkOnTertiary,
-    tertiaryContainer = DarkTertiaryContainer,
-    onTertiaryContainer = DarkOnTertiaryContainer,
-    background = DarkBackground,
-    onBackground = DarkOnBackground,
-    surface = DarkSurface,
-    onSurface = DarkOnSurface,
-    surfaceVariant = DarkSurfaceVariant,
-    onSurfaceVariant = DarkOnSurfaceVariant,
-    surfaceContainerLowest = DarkSurfaceContainerLowest,
-    surfaceContainerLow = DarkSurfaceContainerLow,
-    surfaceContainer = DarkSurfaceContainer,
-    surfaceContainerHigh = DarkSurfaceContainerHigh,
-    surfaceContainerHighest = DarkSurfaceContainerHighest,
-    outline = DarkOutline,
-    outlineVariant = DarkOutlineVariant,
+private val DarkColorScheme: ColorScheme = darkColorScheme(
+    primary = DarkInk,
+    onPrimary = DarkCanvas,
+    primaryContainer = DarkFillStrong,
+    onPrimaryContainer = DarkInk,
+    secondary = DarkInkMuted,
+    onSecondary = DarkCanvas,
+    secondaryContainer = DarkFill,
+    onSecondaryContainer = DarkInk,
+    tertiary = DarkOwed,
+    onTertiary = DarkCanvas,
+    tertiaryContainer = DarkOwedFill,
+    onTertiaryContainer = DarkOwed,
+    background = DarkCanvas,
+    onBackground = DarkInk,
+    surface = DarkCanvas,
+    onSurface = DarkInk,
+    surfaceVariant = DarkFill,
+    onSurfaceVariant = DarkInkMuted,
+    surfaceTint = Color.Transparent,
+    surfaceContainerLowest = DarkCard,
+    surfaceContainerLow = DarkCard,
+    surfaceContainer = DarkCard,
+    surfaceContainerHigh = DarkCard,
+    surfaceContainerHighest = DarkFill,
+    outline = DarkInkFaint,
+    outlineVariant = DarkHairline,
     error = DarkError,
-    onError = DarkOnError,
-    errorContainer = DarkErrorContainer,
-    onErrorContainer = DarkOnErrorContainer,
+    onError = Color(0xFF5B0F0A),
+    errorContainer = Color(0xFF4A1B17),
+    onErrorContainer = Color(0xFFFFDAD6),
 )
 
 object SplitwiseTheme {
@@ -148,9 +144,6 @@ fun SplitwiseCloneTheme(
         ThemeMode.DARK -> true
     }
 
-    val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
-    val extendedColors = if (darkTheme) DarkExtendedColors else LightExtendedColors
-
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
@@ -161,9 +154,11 @@ fun SplitwiseCloneTheme(
         }
     }
 
-    CompositionLocalProvider(LocalSplitwiseColors provides extendedColors) {
+    CompositionLocalProvider(
+        LocalSplitwiseColors provides if (darkTheme) DarkExtendedColors else LightExtendedColors,
+    ) {
         MaterialTheme(
-            colorScheme = colorScheme,
+            colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme,
             typography = SplitwiseTypography,
             shapes = SplitwiseShapes,
             content = content,

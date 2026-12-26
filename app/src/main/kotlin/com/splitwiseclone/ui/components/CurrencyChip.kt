@@ -1,41 +1,36 @@
 package com.splitwiseclone.ui.components
 
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
+import com.splitwiseclone.bridge.CurrencyInfo
 import com.splitwiseclone.bridge.MoneyFormatter
 
-/**
- * Compact ISO 4217 currency selector/display chip.
- */
-@Composable
-fun CurrencyChip(
-    currencyCode: String,
-    selected: Boolean = false,
-    onClick: () -> Unit = {},
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-) {
+fun currencyLabel(currencyCode: String): String {
     val code = currencyCode.uppercase()
     val symbol = MoneyFormatter.currencySymbol(code).trim()
-    val label = if (symbol.equals(code, ignoreCase = true)) code else "$symbol $code"
+    return if (symbol.equals(code, ignoreCase = true)) code else "$symbol $code"
+}
 
-    FilterChip(
-        selected = selected,
-        onClick = onClick,
-        enabled = enabled,
-        modifier = modifier,
-        label = {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                ),
-                maxLines = 1,
+/** The engine's currencies, with [first] moved to the front. */
+fun currencyCodes(currencies: List<CurrencyInfo>, first: String): List<String> {
+    val all = currencies.map { it.code }.ifEmpty { MoneyFormatter.commonCurrencies }
+    return (listOf(first.uppercase()) + all).distinct()
+}
+
+@Composable
+fun CurrencyChips(
+    codes: List<String>,
+    selected: String,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    ChipRow(modifier) {
+        codes.forEach { code ->
+            ChoiceChip(
+                label = currencyLabel(code),
+                selected = selected.equals(code, ignoreCase = true),
+                onClick = { onSelect(code) },
             )
-        },
-    )
+        }
+    }
 }

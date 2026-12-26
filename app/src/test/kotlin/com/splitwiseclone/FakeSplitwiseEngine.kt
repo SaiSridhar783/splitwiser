@@ -59,6 +59,17 @@ import com.splitwiseclone.bridge.SplitInput
 import com.splitwiseclone.bridge.SplitMode
 import com.splitwiseclone.bridge.SplitPreviewResponse
 import com.splitwiseclone.bridge.SplitwiseEngine
+import com.splitwiseclone.bridge.Budget
+import com.splitwiseclone.bridge.BudgetStatus
+import com.splitwiseclone.bridge.CategorySuggestion
+import com.splitwiseclone.bridge.QrCode
+import com.splitwiseclone.bridge.QuickAddDraft
+import com.splitwiseclone.bridge.JoinSharedGroupRequest
+import com.splitwiseclone.bridge.SetBudgetRequest
+import com.splitwiseclone.bridge.SharedGroupInfo
+import com.splitwiseclone.bridge.SharedGroupPreview
+import com.splitwiseclone.bridge.SharedRecord
+import com.splitwiseclone.bridge.SettleFriendRequest
 import com.splitwiseclone.bridge.SplitwiseEngineException
 import com.splitwiseclone.bridge.UpdateExpenseRequest
 import com.splitwiseclone.bridge.UpdateFriendRequest
@@ -73,7 +84,7 @@ import com.splitwiseclone.bridge.User
 import java.net.URLEncoder
 
 /**
- * Pure-Kotlin in-memory fake implementation of all 55 [SplitwiseEngine] commands for JVM tests.
+ * Pure-Kotlin in-memory fake implementation of all 62 [SplitwiseEngine] commands for JVM tests.
  */
 class FakeSplitwiseEngine : SplitwiseEngine {
 
@@ -240,6 +251,11 @@ class FakeSplitwiseEngine : SplitwiseEngine {
     )
 
     var recurringRules: MutableList<RecurringRule> = mutableListOf()
+
+    var budgets: MutableList<Budget> = mutableListOf()
+    var quickAddDraft: QuickAddDraft? = null
+    var suggestedCategory: ExpenseCategory? = null
+    var lastSettleFriend: SettleFriendRequest? = null
 
     var activities: MutableList<ActivityItem> = mutableListOf(
         ActivityItem(
@@ -892,6 +908,63 @@ class FakeSplitwiseEngine : SplitwiseEngine {
                 expenseCount = active.size,
             ),
         )
+    }
+
+    // ── Quick add, Budgets & Friend settlement ────────────────────────────────
+
+    override suspend fun settleFriend(request: SettleFriendRequest): Result<List<Settlement>> {
+        maybeFail<List<Settlement>>()?.let { return it }
+        lastSettleFriend = request
+        return Result.success(emptyList())
+    }
+
+    override suspend fun buildQr(text: String): Result<QrCode> =
+        maybeFail() ?: Result.success(QrCode(size = 1, modules = "1"))
+
+    // Sharing is tested against the real engine, in GroupSyncTest.
+    override suspend fun shareGroup(groupId: String, yourName: String?) = notFaked<SharedGroupInfo>()
+    override suspend fun stopSharing(groupId: String) = notFaked<DeleteAck>()
+    override suspend fun listSharedGroups() = Result.success(emptyList<SharedGroupInfo>())
+    override suspend fun sharedChanges(groupId: String) = notFaked<List<SharedRecord>>()
+    override suspend fun markSharedPushed(groupId: String, records: List<SharedRecord>) = notFaked<Boolean>()
+    override suspend fun applySharedRecords(groupId: String, records: List<SharedRecord>, cursorMs: Long) =
+        notFaked<Boolean>()
+    override suspend fun previewSharedGroup(records: List<SharedRecord>) = notFaked<SharedGroupPreview>()
+    override suspend fun joinSharedGroup(request: JoinSharedGroupRequest) = notFaked<Group>()
+    override suspend fun findShareCode(text: String) = Result.success<String?>(null)
+    private fun <T> notFaked(): Result<T> = Result.failure(UnsupportedOperationException("not faked"))
+
+    override suspend fun parseQuickAdd(text: String, todayDate: String): Result<QuickAddDraft> =
+        maybeFail() ?: Result.success(
+            quickAddDraft ?: QuickAddDraft(
+                description = text,
+                currency = settings.defaultCurrency,
+                date = todayDate,
+                participantIds = listOf(currentUser.id),
+                payerId = currentUser.id,
+            ),
+        )
+
+    override suspend fun suggestCategory(description: String): Result<CategorySuggestion> =
+        maybeFail() ?: Result.success(CategorySuggestion(suggestedCategory))
+
+    override suspend fun listBudgets(month: String): Result<List<BudgetStatus>> =
+        maybeFail() ?: Result.success(
+            budgets.map { BudgetStatus(budget = it, month = month, remainingMinor = it.amountMinor) },
+        )
+
+    override suspend fun setBudget(request: SetBudgetRequest): Result<Budget> {
+        maybeFail<Budget>()?.let { return it }
+        val budget = Budget(nextId("bud"), request.category, request.amountMinor, request.currency)
+        budgets.removeAll { it.category == request.category }
+        budgets.add(budget)
+        return Result.success(budget)
+    }
+
+    override suspend fun deleteBudget(id: String): Result<DeleteAck> {
+        maybeFail<DeleteAck>()?.let { return it }
+        budgets.removeAll { it.id == id }
+        return Result.success(DeleteAck(true, id))
     }
 
     // ── Export / Import ───────────────────────────────────────────────────────

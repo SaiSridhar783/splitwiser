@@ -2,5 +2,4 @@
 <full-backup-content>
     <include domain="file" path="engine/" />
     <include domain="file" path="receipts/" />
-    <exclude domain="cache" path="." />
 </full-backup-content>

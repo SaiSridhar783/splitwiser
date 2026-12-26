@@ -1,0 +1,487 @@
+package com.splitwiseclone
+
+import android.app.Application
+import android.graphics.Bitmap
+import android.os.Looper
+import androidx.activity.ComponentDialog
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.core.view.drawToBitmap
+import androidx.test.core.app.ApplicationProvider
+import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
+import com.github.takahirom.roborazzi.RoborazziOptions
+import com.github.takahirom.roborazzi.RoborazziTaskType
+import com.github.takahirom.roborazzi.captureRoboImage
+import com.splitwiseclone.bridge.CreateGroupRequest
+import com.splitwiseclone.bridge.GroupType
+import com.splitwiseclone.bridge.NativeBridge
+import com.splitwiseclone.bridge.RecurrenceFrequency
+import com.splitwiseclone.bridge.RustJniEngine
+import com.splitwiseclone.bridge.SplitMode
+import com.splitwiseclone.bridge.UpdateProfileRequest
+import com.splitwiseclone.cloud.CloudUser
+import com.splitwiseclone.cloud.GroupSync
+import com.splitwiseclone.platform.AppLockManager
+import com.splitwiseclone.platform.ExportShareHelper
+import com.splitwiseclone.platform.PaymentIntentHelper
+import com.splitwiseclone.platform.ReceiptStorage
+import com.splitwiseclone.platform.ReminderScheduler
+import com.splitwiseclone.ui.components.monthTitle
+import com.splitwiseclone.ui.navigation.SplitwiseNavHost
+import com.splitwiseclone.ui.share.inviteMessage
+import com.splitwiseclone.ui.theme.SplitwiseCloneTheme
+import com.splitwiseclone.ui.theme.ThemeMode
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
+import java.io.File
+import java.time.Duration
+import java.time.LocalDate
+import java.time.YearMonth
+
+private const val PHONE = "w411dp-h891dp-420dpi"
+private const val TALL_PHONE = "w411dp-h1900dp-320dpi"
+private const val TABLET = "w1000dp-h700dp-240dpi"
+
+/**
+ * Drives the whole app on the JVM: real screens, real navigation and the real Rust engine with its
+ * sample data. Each step also saves a picture to `build/screens`.
+ *
+ * Needs the engine built for this computer first (`cargo build -p splitwise-ffi`); without it the
+ * tests are skipped.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], application = Application::class, qualifiers = TALL_PHONE)
+class ScreenRenderTest {
+
+    @get:Rule
+    val compose = createComposeRule()
+
+    private lateinit var engine: RustJniEngine
+    private lateinit var container: AppContainer
+
+    @Before
+    fun setUp() {
+        assumeTrue("Build the engine first: cargo build -p splitwise-ffi", NativeBridge.isLoaded)
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        engine = newEngine("engine")
+        container = AppContainer(
+            engine = engine,
+            receiptStorage = ReceiptStorage(context),
+            exportShareHelper = ExportShareHelper(context),
+            paymentIntentHelper = PaymentIntentHelper(context),
+            appLockManager = AppLockManager(context),
+            reminderScheduler = ReminderScheduler(context),
+        )
+    }
+
+    private fun newEngine(folder: String): RustJniEngine {
+        val dir = File(ApplicationProvider.getApplicationContext<Application>().filesDir, folder).apply { mkdirs() }
+        return RustJniEngine(dir.absolutePath, ioDispatcher = Dispatchers.Unconfined)
+    }
+
+    private fun AppContainer.copyWith(sync: GroupSync) = AppContainer(
+        engine, receiptStorage, exportShareHelper, paymentIntentHelper, appLockManager, reminderScheduler, sync,
+    )
+
+    private fun launch(theme: ThemeMode = ThemeMode.LIGHT, sampleData: Boolean = true) {
+        if (sampleData) runBlocking { engine.loadSampleData().getOrThrow() }
+        compose.setContent {
+            SplitwiseCloneTheme(theme) { Surface { SplitwiseNavHost(container) } }
+        }
+        compose.waitForIdle()
+    }
+
+    @OptIn(ExperimentalRoborazziApi::class)
+    private fun shoot(name: String, window: SemanticsMatcher = isRoot()) {
+        compose.waitForIdle()
+        val file = File(System.getProperty("screens.dir")!!, "$name.png").apply { parentFile!!.mkdirs() }
+        compose.onAllNodes(window).onFirst()
+            .captureRoboImage(file, RoborazziOptions(taskType = RoborazziTaskType.Record))
+    }
+
+    /**
+     * Opens a dialog that contains a text field, saves its picture and closes it. Robolectric never
+     * reports "idle" while such a dialog is open (a bare Material one does the same), so this goes
+     * around the usual waiting.
+     */
+    private fun shootFormDialog(name: String, open: SemanticsNodeInteraction) {
+        fun settle() = repeat(40) {
+            Snapshot.sendApplyNotifications()
+            compose.mainClock.advanceTimeByFrame()
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+        open.performClick()
+        settle()
+        val dialog = checkNotNull(ShadowDialog.getLatestDialog()) { "$name did not open a dialog" }
+        assertTrue(dialog.isShowing)
+        val file = File(System.getProperty("screens.dir")!!, "$name.png").apply { parentFile!!.mkdirs() }
+        file.outputStream().use {
+            dialog.window!!.decorView.drawToBitmap().compress(Bitmap.CompressFormat.PNG, 100, it)
+        }
+        (dialog as ComponentDialog).onBackPressedDispatcher.onBackPressed()
+        settle()
+        assertTrue("$name closes", !dialog.isShowing)
+        compose.waitForIdle()
+    }
+
+    /** Previews and suggestions follow typing after a short pause. */
+    private fun letTypingSettle() {
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        compose.waitForIdle()
+    }
+
+    private fun tapText(text: String) {
+        // Something scrolled out of sight can still be "clicked" here with no effect, so check first.
+        compose.onAllNodesWithText(text).onFirst().assertIsDisplayed().performClick()
+        compose.waitForIdle()
+    }
+
+    private fun tapIcon(description: String) {
+        compose.onNodeWithContentDescription(description).assertIsDisplayed().performClick()
+        compose.waitForIdle()
+    }
+
+    private fun tabs(theme: ThemeMode, prefix: String) {
+        launch(theme)
+        compose.onNodeWithText("Overall, you are owed").assertIsDisplayed()
+        shoot("$prefix-home")
+        listOf("Groups", "Friends", "Activity", "Account").forEach { tab ->
+            tapText(tab)
+            shoot("$prefix-${tab.lowercase()}")
+        }
+    }
+
+    @Test
+    fun tabsLight() = tabs(ThemeMode.LIGHT, "light")
+
+    @Test
+    fun tabsDark() = tabs(ThemeMode.DARK, "dark")
+
+    @Test
+    @Config(qualifiers = PHONE)
+    fun homeOnAnOrdinaryPhone() {
+        launch()
+        shoot("phone-home")
+        tapIcon("Add expense")
+        shoot("phone-new-expense")
+    }
+
+    @Test
+    @Config(qualifiers = TABLET)
+    fun tabletUsesASideRail() {
+        launch()
+        shoot("tablet-home")
+        tapText("Groups")
+        compose.onNodeWithText("Goa Beach Trip").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = PHONE)
+    fun largeTextStaysUsable() {
+        RuntimeEnvironment.setFontScale(1.6f)
+        launch()
+        shoot("large-text-home")
+        tapText("Groups")
+        shoot("large-text-groups")
+        tapText("Goa Beach Trip")
+        shoot("large-text-group")
+        RuntimeEnvironment.setFontScale(1f)
+    }
+
+    @Test
+    fun firstRunOffersAWayIn() {
+        launch(sampleData = false)
+        compose.onNodeWithText("Split your first bill").assertIsDisplayed()
+        shoot("first-run-home")
+        tapText("Groups")
+        shoot("first-run-groups")
+        tapText("Home")
+        tapText("Look around with sample data")
+        compose.onNodeWithText("Overall, you are owed").assertIsDisplayed()
+    }
+
+    @Test
+    fun aNewGroupAndExpenseWorkWithoutAnyFriends() {
+        launch(sampleData = false)
+        val group = runBlocking {
+            engine.createGroup(CreateGroupRequest("Flat", GroupType.HOME, listOf("u_self"))).getOrThrow()
+        }
+        tapText("Groups")
+        shootFormDialog("first-run-new-group", compose.onNodeWithContentDescription("Create a group"))
+        tapText(group.name)
+        shoot("first-run-group")
+        shootFormDialog("first-run-group-people", compose.onNodeWithText("Add people"))
+
+        tapIcon("Add expense")
+        tapText("With")
+        tapText("No group")
+        compose.onNode(hasSetTextAction() and hasText("Add someone by name")).performTextInput("Rahul Verma")
+        tapIcon("Add this person")
+        compose.onNodeWithContentDescription("Amount").performTextInput("500")
+        compose.onNode(hasSetTextAction() and hasText("What was it for?")).performTextInput("Groceries")
+        letTypingSettle()
+        shoot("first-run-expense")
+        tapText("Save expense")
+        letTypingSettle()
+        val rahul = runBlocking { engine.listFriends().getOrThrow() }.single()
+        assertEquals("Rahul Verma", rahul.user.name)
+        assertEquals(25_000L, rahul.balancesByCurrency.single().amountMinor)
+    }
+
+    @Test
+    fun aGroupCanBeSharedAndJoined() {
+        val server = PretendServer()
+        val asha = server.connect(CloudUser("asha", "Asha", "asha@example.com"))
+        container = container.copyWith(GroupSync(engine, asha))
+        launch()
+        runBlocking { engine.updateProfile(UpdateProfileRequest(name = "Asha")).getOrThrow() }
+        tapText("Groups")
+        tapText("Goa Beach Trip")
+        shoot("light-group-not-shared")
+        tapText("Invite others")
+        tapText("Share group")
+        compose.onNodeWithText("Send invitation").assertIsDisplayed()
+        shoot("light-invite", isDialog())
+        tapText("Done")
+        compose.onNodeWithText("Shared, nobody has joined yet").assertIsDisplayed()
+
+        val code = container.sync.groups.value.getValue("g_goa").code
+        val other = GroupSync(newEngine("other"), server.connect(CloudUser("rohan", "Rohan", null)))
+        runBlocking { other.join(other.find(code)!!.getOrThrow(), "u_rohan", null).getOrThrow() }
+        runBlocking { assertTrue(other.syncOnce()) }
+        letTypingSettle()
+        compose.onNodeWithText("Shared, on 2 phones").assertIsDisplayed()
+        shoot("light-group-shared")
+        tapText("Shared, on 2 phones")
+        tapText("Stop syncing on this phone")
+        letTypingSettle()
+        compose.onNodeWithText("Invite others").assertIsDisplayed()
+        assertTrue(runBlocking { engine.listSharedGroups().getOrThrow() }.isEmpty())
+        tapIcon("Back")
+        tapText("Account")
+        compose.onNodeWithText("asha@example.com").assertIsDisplayed()
+        shoot("light-account-signed-in")
+    }
+
+    @Test
+    fun aNewPersonCanJoinWithAnInvitation() {
+        val server = PretendServer()
+        val owner = newEngine("owner")
+        val code = runBlocking {
+            owner.loadSampleData().getOrThrow()
+            GroupSync(owner, server.connect(CloudUser("asha", "Asha", null))).share("g_goa", "Asha").getOrThrow()
+        }
+        val account = server.connect(CloudUser("sana", "Sana", null), signedIn = false)
+        container = container.copyWith(GroupSync(engine, account))
+        launch(sampleData = false)
+        tapText("Join with a code")
+        compose.onNodeWithText("Continue with Google").assertIsDisplayed()
+        shoot("light-join-sign-in")
+        account.signIn()
+        compose.waitForIdle()
+        compose.onNode(hasSetTextAction()).performTextInput(inviteMessage("Goa Beach Trip", code))
+        letTypingSettle()
+        compose.onNodeWithText("Which one is you?").assertIsDisplayed()
+        tapText("Maya Chen")
+        shoot("light-join")
+        tapText("Join group")
+        letTypingSettle()
+        compose.onNodeWithText("Thalassa Sunset Dinner").assertIsDisplayed()
+        shoot("light-joined-group")
+    }
+
+    @Test
+    fun groupShowsExpensesAndBalances() {
+        launch()
+        tapText("Groups")
+        tapText("Goa Beach Trip")
+        shoot("light-group-expenses")
+        tapText("Balances")
+        compose.onNodeWithText("Payments to make").assertIsDisplayed()
+        shoot("light-group-balances")
+        tapIcon("More group options")
+        shootFormDialog("light-group-edit", compose.onNodeWithText("Edit group"))
+    }
+
+    @Test
+    fun settlingWithAFriendClearsTheirGroupsToo() {
+        launch()
+        tapText("Friends")
+        tapText("Alex Rivera")
+        shoot("light-friend")
+        tapText("Settle up")
+        shoot("light-settle-friend")
+        tapText("Settle everything")
+        compose.onNodeWithContentDescription("You are settled up").assertIsDisplayed()
+        shoot("light-friend-settled")
+
+        val groups = runBlocking { engine.listGroups(includeArchived = true).getOrThrow() }
+        groups.forEach { summary ->
+            val detail = runBlocking { engine.getGroupDetail(summary.group.id).getOrThrow() }
+            val between = detail.activeDebts.filter {
+                setOf(it.fromUserId, it.toUserId) == setOf("u_self", "u_alex")
+            }
+            assertEquals(summary.group.name, emptyList<Any>(), between)
+        }
+    }
+
+    @Test
+    fun upiPaymentShowsAQrCode() {
+        launch()
+        tapText("Groups")
+        tapText("Goa Beach Trip")
+        tapText("Settle up")
+        compose.onAllNodesWithText("UPI").onFirst().performScrollTo()
+        tapText("UPI")
+        shoot("light-settle-group")
+        tapText("QR code")
+        compose.onNodeWithText("Works with any UPI app", substring = true).assertIsDisplayed()
+        shoot("light-upi-qr", isDialog())
+    }
+
+    @Test
+    fun quickAddFillsTheFormAndSaves() {
+        launch()
+        compose.onAllNodes(hasSetTextAction()).onFirst()
+            .performTextInput("Seafood dinner 1800 with Alex and Zoe in Goa yesterday")
+        shoot("light-quick-add")
+        tapIcon("Add this expense")
+        compose.onNodeWithText("Zoe could not be matched", substring = true).assertIsDisplayed()
+        letTypingSettle()
+        shoot("light-quick-add-form")
+        tapText("Save expense")
+        compose.onNodeWithText("Seafood dinner").assertIsDisplayed()
+        shoot("light-expense")
+
+        val saved = runBlocking { engine.listExpenses().getOrThrow() }.first { it.description == "Seafood dinner" }
+        assertEquals(180_000L, saved.totalMinor)
+        assertEquals("INR", saved.currency)
+        assertEquals("g_goa", saved.groupId)
+        assertEquals(setOf("u_self", "u_alex"), saved.shares.map { it.userId }.toSet())
+
+        // Adding it again starts from the same details but makes a second expense.
+        tapIcon("More expense options")
+        tapText("Add again")
+        letTypingSettle()
+        tapText("Save expense")
+        val copies = runBlocking { engine.listExpenses().getOrThrow() }.filter { it.description == "Seafood dinner" }
+        assertEquals(2, copies.size)
+        assertEquals(1, copies.map { it.totalMinor to it.shares }.distinct().size)
+    }
+
+    @Test
+    fun expenseFormSplitsAndSuggestsACategory() {
+        launch()
+        tapIcon("Add expense")
+        tapText("Maya Chen")
+        compose.onNodeWithContentDescription("Amount").performTextInput("90")
+        compose.onNode(hasSetTextAction() and hasText("What was it for?")).performTextInput("Pizza night")
+        letTypingSettle()
+        compose.onNodeWithText("Dining").assertIsDisplayed()
+        tapText("Split")
+        tapText("Shares")
+        tapIcon("More shares for Maya Chen")
+        letTypingSettle()
+        compose.onNodeWithText("$60.00").assertIsDisplayed()
+        compose.onNodeWithText("$30.00").assertIsDisplayed()
+        shoot("light-form-shares")
+
+        tapText("By item")
+        compose.onNodeWithText("Adds up from the items below").assertIsDisplayed()
+        compose.onNode(hasSetTextAction() and hasText("Item 1")).performTextInput("Margherita")
+        compose.onNode(hasSetTextAction() and hasText("Line total")).performTextInput("60")
+        compose.onNode(hasSetTextAction() and hasText("Tip")).performTextInput("6")
+        letTypingSettle()
+        compose.onAllNodesWithText("$33.00").assertCountEquals(2)
+        shoot("light-form-items")
+
+        tapText("Repeats")
+        tapText("Monthly")
+        shoot("light-form-repeats")
+        tapText("Save recurring bill")
+        letTypingSettle()
+        val saved = runBlocking { engine.listExpenses().getOrThrow() }.first { it.description == "Pizza night" }
+        assertEquals(6_600L, saved.totalMinor)
+        assertEquals(SplitMode.ITEMIZED, saved.splitMode)
+        assertEquals(setOf(3_300L), saved.shares.map { it.owedMinor }.toSet())
+        val rule = runBlocking { engine.listRecurring().getOrThrow() }.first { it.description == "Pizza night" }
+        assertEquals(RecurrenceFrequency.MONTHLY, rule.frequency)
+        assertTrue(rule.nextDueDate > LocalDate.now().toString())
+    }
+
+    @Test
+    fun planningScreens() {
+        launch()
+        tapText("Account")
+        tapText("Budgets")
+        compose.onNodeWithText(monthTitle(YearMonth.now().toString())).assertExists()
+        shoot("light-budgets")
+        shootFormDialog("light-budget-new", compose.onNodeWithContentDescription("Add budget"))
+        tapIcon("Back")
+        tapText("Recurring bills")
+        shoot("light-recurring")
+        tapIcon("Options for Monthly Rent")
+        tapText("Pause")
+        compose.onNodeWithText("Paused").assertIsDisplayed()
+        val rent = runBlocking { engine.listRecurring().getOrThrow() }.first { it.description == "Monthly Rent" }
+        assertTrue(!rent.active)
+    }
+
+    @Test
+    fun insightsAndSearch() {
+        launch()
+        tapIcon("Spending insights")
+        shoot("light-insights")
+        compose.onNode(hasContentDescription("November 2026", substring = true)).performClick()
+        compose.onNodeWithText("November 2026").assertIsDisplayed()
+        tapIcon("Back")
+        tapIcon("Search expenses")
+        shoot("light-search")
+        tapIcon("Filters")
+        shoot("light-search-filters")
+    }
+
+    @Test
+    fun darkDetailScreens() {
+        launch(ThemeMode.DARK)
+        tapIcon("Spending insights")
+        shoot("dark-insights")
+        tapIcon("Back")
+        tapText("Groups")
+        tapText("Apartment 4B")
+        shoot("dark-group")
+        tapText("Settle up")
+        shoot("dark-settle")
+    }
+}

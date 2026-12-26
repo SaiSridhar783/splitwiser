@@ -20,7 +20,7 @@ import kotlinx.coroutines.launch
 enum class ActivityCategoryFilter(val label: String) {
     ALL("All"),
     EXPENSES("Expenses"),
-    SETTLEMENTS("Settlements"),
+    SETTLEMENTS("Payments"),
     GROUPS("Groups"),
     DELETED("Deleted"),
     RECURRING("Recurring"),

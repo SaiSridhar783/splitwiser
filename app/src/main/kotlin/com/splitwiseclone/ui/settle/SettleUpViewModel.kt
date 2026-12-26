@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.splitwiseclone.bridge.BuildUpiUriRequest
 import com.splitwiseclone.bridge.CurrencyInfo
 import com.splitwiseclone.bridge.DebtEdge
+import com.splitwiseclone.bridge.FriendSummary
 import com.splitwiseclone.bridge.GetSimplifiedDebtsRequest
 import com.splitwiseclone.bridge.GroupSummary
 import com.splitwiseclone.bridge.ListSettlementsRequest
@@ -13,6 +14,8 @@ import com.splitwiseclone.bridge.MoneyFormatter
 import com.splitwiseclone.bridge.PaymentMethod
 import com.splitwiseclone.bridge.RecordSettlementRequest
 import com.splitwiseclone.bridge.Settlement
+import com.splitwiseclone.bridge.QrCode
+import com.splitwiseclone.bridge.SettleFriendRequest
 import com.splitwiseclone.bridge.SplitwiseEngine
 import com.splitwiseclone.bridge.User
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,16 +40,18 @@ data class SettleUpUiState(
     val fromUserId: String = "",
     val toUserId: String = "",
     val amountInput: String = "",
-    val currency: String = "USD",
+    val currency: String = "INR",
     val paymentMethod: PaymentMethod = PaymentMethod.CASH,
     val date: String = LocalDate.now().toString(),
     val note: String = "",
     val upiIdOverride: String = "",
-    val upiUriPreview: String? = null,
     val recentSettlements: List<Settlement> = emptyList(),
     val pendingUpiUri: String? = null,
     val pendingShareText: String? = null,
     val settledSuccess: Boolean = false,
+    /** Set when settling with one friend across every group. */
+    val friend: FriendSummary? = null,
+    val qrCode: QrCode? = null,
 ) {
     fun userById(userId: String): User? = allUsers.firstOrNull { it.id == userId }
 
@@ -60,7 +65,7 @@ data class SettleUpUiState(
     }
 
     fun groupName(groupId: String?): String =
-        if (groupId == null) "Non-group"
+        if (groupId == null) "No group"
         else groups.firstOrNull { it.group.id == groupId }?.group?.name ?: "Group"
 
     fun matchingSuggestion(): DebtEdge? =
@@ -104,7 +109,7 @@ class SettleUpViewModel(
         val current = _uiState.value
         loadData(
             groupId = current.selectedGroupId,
-            friendId = null,
+            friendId = current.friend?.user?.id,
             initialFromUserId = current.fromUserId.ifBlank { null },
             initialToUserId = current.toUserId.ifBlank { null },
             initialAmountMinor = null,
@@ -141,9 +146,12 @@ class SettleUpViewModel(
                 addAll(bootstrap.friends.map { it.user }.filterNot { it.id == bootstrap.currentUser.id })
             }
 
-            val debtsResult = engine.getSimplifiedDebts(
-                GetSimplifiedDebtsRequest(groupId = groupId, forceSimplify = null),
-            )
+            val friend = bootstrap.friends.firstOrNull { it.user.id == friendId }
+            val debtsResult = if (friend != null) {
+                debtsWith(friend, bootstrap.currentUser.id)
+            } else {
+                engine.getSimplifiedDebts(GetSimplifiedDebtsRequest(groupId = groupId, forceSimplify = null))
+            }
             val settlementsResult = engine.listSettlements(
                 ListSettlementsRequest(
                     groupId = groupId,
@@ -152,7 +160,10 @@ class SettleUpViewModel(
                 ),
             )
 
+            // Payments you are part of come first, so the form starts with one of yours.
+            val me = bootstrap.currentUser.id
             val debts = debtsResult.getOrDefault(emptyList())
+                .sortedByDescending { it.fromUserId == me || it.toUserId == me }
             val settlements = settlementsResult.getOrDefault(emptyList())
             val loadError = debtsResult.exceptionOrNull()?.message
                 ?: settlementsResult.exceptionOrNull()?.message
@@ -161,14 +172,8 @@ class SettleUpViewModel(
                 ?: bootstrap.groups.firstOrNull { it.group.id == groupId }?.group?.defaultCurrency
                 ?: bootstrap.settings.defaultCurrency
 
-            val matchingFriendDebt = if (!friendId.isNullOrBlank()) {
-                debts.firstOrNull {
-                    (it.fromUserId == bootstrap.currentUser.id && it.toUserId == friendId) ||
-                        (it.fromUserId == friendId && it.toUserId == bootstrap.currentUser.id)
-                }
-            } else {
-                null
-            }
+            // For a friend every debt listed is between the two of you, so start with the first.
+            val matchingFriendDebt = if (friend != null) debts.firstOrNull() else null
 
             val resolvedFrom = when {
                 !initialFromUserId.isNullOrBlank() -> initialFromUserId
@@ -213,7 +218,12 @@ class SettleUpViewModel(
                     allUsers = allUsers,
                     groups = bootstrap.groups,
                     currencies = bootstrap.currencies,
-                    selectedGroupId = groupId,
+                    friend = friend,
+                    selectedGroupId = when {
+                        friend == null -> groupId
+                        preserveForm -> prev.selectedGroupId
+                        else -> matchingFriendDebt?.groupId
+                    },
                     suggestedDebts = debts,
                     recentSettlements = settlements.sortedByDescending { it.date + it.createdAt },
                     fromUserId = finalFrom,
@@ -221,9 +231,61 @@ class SettleUpViewModel(
                     currency = if (preserveForm) prev.currency else resolvedCurrency,
                     amountInput = if (preserveForm) prev.amountInput else resolvedAmount,
                     upiIdOverride = if (preserveForm && prev.upiIdOverride.isNotBlank()) prev.upiIdOverride else payeeUpi,
-                    upiUriPreview = if (preserveForm) prev.upiUriPreview else null,
                 )
             }
+        }
+    }
+
+    /**
+     * What is open between you and [friend], one entry per group and currency. Recording a payment
+     * against the right group is what makes that group's balance clear.
+     */
+    private suspend fun debtsWith(friend: FriendSummary, currentUserId: String): Result<List<DebtEdge>> {
+        val friendId = friend.user.id
+        val groups = engine.listGroups(includeArchived = true).getOrElse { return Result.failure(it) }
+        val inGroups = groups
+            .filter { friendId in it.group.memberIds }
+            .flatMap { summary ->
+                engine.getSimplifiedDebts(GetSimplifiedDebtsRequest(groupId = summary.group.id))
+                    .getOrElse { return Result.failure(it) }
+            }
+            .filter { setOf(it.fromUserId, it.toUserId) == setOf(currentUserId, friendId) }
+
+        // Whatever the groups do not account for was split directly.
+        val direct = friend.balancesByCurrency.mapNotNull { balance ->
+            val grouped = inGroups.filter { it.currency == balance.currency }
+                .sumOf { if (it.toUserId == currentUserId) it.amountMinor else -it.amountMinor }
+            val rest = balance.amountMinor - grouped
+            when {
+                rest > 0L -> DebtEdge(friendId, currentUserId, balance.currency, rest)
+                rest < 0L -> DebtEdge(currentUserId, friendId, balance.currency, -rest)
+                else -> null
+            }
+        }
+        return Result.success(inGroups + direct)
+    }
+
+    /** Clears everything between you and the friend, group by group. */
+    fun settleFriendInFull() {
+        val state = _uiState.value
+        val friend = state.friend ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSubmitting = true, errorMessage = null) }
+            engine.settleFriend(
+                SettleFriendRequest(
+                    friendId = friend.user.id,
+                    paymentMethod = state.paymentMethod,
+                    date = state.date,
+                    note = state.note.trim().ifBlank { null },
+                ),
+            ).fold(
+                onSuccess = { _uiState.update { it.copy(isSubmitting = false, settledSuccess = true) } },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(isSubmitting = false, errorMessage = err.message ?: "Could not record the payment.")
+                    }
+                },
+            )
         }
     }
 
@@ -231,22 +293,21 @@ class SettleUpViewModel(
         val payeeUpi = _uiState.value.userById(edge.toUserId)?.upiId.orEmpty()
         _uiState.update {
             it.copy(
-                selectedGroupId = edge.groupId ?: it.selectedGroupId,
+                selectedGroupId = edge.groupId,
                 fromUserId = edge.fromUserId,
                 toUserId = edge.toUserId,
                 currency = edge.currency.uppercase(),
                 amountInput = MoneyFormatter.toPlainDecimal(edge.amountMinor, edge.currency),
                 upiIdOverride = payeeUpi,
-                upiUriPreview = null,
                 errorMessage = null,
-                infoMessage = "Filled suggested payment.",
             )
         }
     }
 
     fun selectGroup(groupId: String?) {
+        _uiState.update { it.copy(selectedGroupId = groupId, errorMessage = null) }
+        if (_uiState.value.friend != null) return
         viewModelScope.launch {
-            _uiState.update { it.copy(selectedGroupId = groupId, errorMessage = null) }
             val debtsResult = engine.getSimplifiedDebts(
                 GetSimplifiedDebtsRequest(groupId = groupId, forceSimplify = null),
             )
@@ -278,7 +339,6 @@ class SettleUpViewModel(
                 fromUserId = userId,
                 toUserId = nextTo,
                 upiIdOverride = nextPayeeUpi,
-                upiUriPreview = null,
                 errorMessage = null,
             )
         }
@@ -292,7 +352,6 @@ class SettleUpViewModel(
                 fromUserId = nextFrom,
                 toUserId = userId,
                 upiIdOverride = nextPayeeUpi,
-                upiUriPreview = null,
                 errorMessage = null,
             )
         }
@@ -306,13 +365,12 @@ class SettleUpViewModel(
                 fromUserId = newFrom,
                 toUserId = newTo,
                 upiIdOverride = state.userById(newTo)?.upiId.orEmpty(),
-                upiUriPreview = null,
             )
         }
     }
 
     fun updateAmount(input: String) {
-        _uiState.update { it.copy(amountInput = input, upiUriPreview = null, errorMessage = null) }
+        _uiState.update { it.copy(amountInput = input, errorMessage = null) }
     }
 
     fun fillFullSuggestedAmount() {
@@ -320,7 +378,6 @@ class SettleUpViewModel(
         _uiState.update {
             it.copy(
                 amountInput = MoneyFormatter.toPlainDecimal(edge.amountMinor, edge.currency),
-                upiUriPreview = null,
                 errorMessage = null,
             )
         }
@@ -330,7 +387,6 @@ class SettleUpViewModel(
         _uiState.update {
             it.copy(
                 currency = currencyCode.uppercase(),
-                upiUriPreview = null,
                 errorMessage = null,
             )
         }
@@ -345,58 +401,65 @@ class SettleUpViewModel(
     }
 
     fun updateNote(note: String) {
-        _uiState.update { it.copy(note = note, upiUriPreview = null) }
+        _uiState.update { it.copy(note = note) }
     }
 
     fun updateUpiId(upiId: String) {
-        _uiState.update { it.copy(upiIdOverride = upiId, upiUriPreview = null, errorMessage = null) }
+        _uiState.update { it.copy(upiIdOverride = upiId, errorMessage = null) }
     }
 
-    fun buildUpiLink(shareAfter: Boolean) {
+    fun buildUpiLink(shareAfter: Boolean) = withUpiLink { uri ->
+        _uiState.update {
+            it.copy(
+                pendingUpiUri = if (shareAfter) null else uri,
+                pendingShareText = if (shareAfter) uri else null,
+            )
+        }
+    }
+
+    /** Shows the payment as a code the other person scans with any UPI app. */
+    fun showUpiQr() = withUpiLink { uri ->
+        engine.buildQr(uri).fold(
+            onSuccess = { code -> _uiState.update { it.copy(qrCode = code) } },
+            onFailure = { err ->
+                _uiState.update { it.copy(errorMessage = err.message ?: "Could not make the QR code.") }
+            },
+        )
+    }
+
+    fun closeQr() {
+        _uiState.update { it.copy(qrCode = null) }
+    }
+
+    private fun withUpiLink(use: suspend (String) -> Unit) {
         val state = _uiState.value
         val upiId = state.upiIdOverride.trim()
         if (upiId.isEmpty()) {
-            _uiState.update { it.copy(errorMessage = "Enter the payee's UPI ID (e.g. name@upi).") }
+            _uiState.update { it.copy(errorMessage = "Enter the UPI ID to pay to, like name@bank.") }
             return
         }
         val amountMinor = MoneyFormatter.parseToMinorUnits(state.amountInput, state.currency)
         if (amountMinor == null || amountMinor <= 0L) {
-            _uiState.update { it.copy(errorMessage = "Enter a valid positive amount before paying.") }
+            _uiState.update { it.copy(errorMessage = "Enter an amount above 0 first.") }
             return
         }
-        val payeeName = state.userById(state.toUserId)?.name ?: state.displayName(state.toUserId)
-
         viewModelScope.launch {
             _uiState.update { it.copy(isBuildingUpi = true, errorMessage = null) }
-            val result = engine.buildUpiUri(
+            engine.buildUpiUri(
                 BuildUpiUriRequest(
                     payeeUpiId = upiId,
-                    payeeName = payeeName,
+                    payeeName = state.userById(state.toUserId)?.name ?: state.displayName(state.toUserId),
                     amountMinor = amountMinor,
                     currency = state.currency,
                     note = state.note.trim().ifBlank { "Splitwiser settlement" },
                 ),
-            )
-            result.fold(
-                onSuccess = { response ->
-                    _uiState.update {
-                        it.copy(
-                            isBuildingUpi = false,
-                            upiUriPreview = response.uri,
-                            pendingUpiUri = if (!shareAfter) response.uri else null,
-                            pendingShareText = if (shareAfter) response.uri else null,
-                        )
-                    }
-                },
+            ).fold(
+                onSuccess = { use(it.uri) },
                 onFailure = { err ->
-                    _uiState.update {
-                        it.copy(
-                            isBuildingUpi = false,
-                            errorMessage = err.message ?: "Failed to build UPI link.",
-                        )
-                    }
+                    _uiState.update { it.copy(errorMessage = err.message ?: "Could not make the UPI link.") }
                 },
             )
+            _uiState.update { it.copy(isBuildingUpi = false) }
         }
     }
 
@@ -465,32 +528,20 @@ class SettleUpViewModel(
         }
     }
 
-    fun deleteSettlement(id: String) {
+    fun deleteSettlement(id: String, onDeleted: () -> Unit = {}) {
         viewModelScope.launch {
             _uiState.update { it.copy(isSubmitting = true, errorMessage = null) }
             engine.deleteSettlement(id).fold(
                 onSuccess = {
-                    val state = _uiState.value
-                    val debts = engine.getSimplifiedDebts(
-                        GetSimplifiedDebtsRequest(groupId = state.selectedGroupId, forceSimplify = null),
-                    ).getOrDefault(state.suggestedDebts)
-                    val settlements = engine.listSettlements(
-                        ListSettlementsRequest(groupId = state.selectedGroupId, includeDeleted = false),
-                    ).getOrDefault(state.recentSettlements.filterNot { it.id == id })
-                    _uiState.update {
-                        it.copy(
-                            isSubmitting = false,
-                            suggestedDebts = debts,
-                            recentSettlements = settlements.sortedByDescending { s -> s.date + s.createdAt },
-                            infoMessage = "Settlement deleted.",
-                        )
-                    }
+                    _uiState.update { it.copy(isSubmitting = false, infoMessage = "Payment removed.") }
+                    refresh()
+                    onDeleted()
                 },
                 onFailure = { err ->
                     _uiState.update {
                         it.copy(
                             isSubmitting = false,
-                            errorMessage = err.message ?: "Failed to delete settlement.",
+                            errorMessage = err.message ?: "Could not remove the payment.",
                         )
                     }
                 },

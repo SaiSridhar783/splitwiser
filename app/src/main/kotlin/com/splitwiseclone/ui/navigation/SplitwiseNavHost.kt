@@ -1,31 +1,51 @@
 package com.splitwiseclone.ui.navigation
 
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -39,10 +59,14 @@ import com.splitwiseclone.ui.friends.FriendDetailScreen
 import com.splitwiseclone.ui.friends.FriendsListScreen
 import com.splitwiseclone.ui.groups.GroupDetailScreen
 import com.splitwiseclone.ui.groups.GroupsListScreen
+import com.splitwiseclone.ui.home.HomeScreen
 import com.splitwiseclone.ui.insights.InsightsScreen
 import com.splitwiseclone.ui.insights.SearchScreen
-import com.splitwiseclone.ui.settle.SettleUpScreen
+import com.splitwiseclone.ui.plan.BudgetsScreen
+import com.splitwiseclone.ui.plan.RecurringScreen
 import com.splitwiseclone.ui.settings.AccountSettingsScreen
+import com.splitwiseclone.ui.settle.SettleUpScreen
+import com.splitwiseclone.ui.share.JoinGroupScreen
 import kotlinx.serialization.Serializable
 
 /**
@@ -51,6 +75,9 @@ import kotlinx.serialization.Serializable
  * so [SettleUp.amountMinor] uses `0L` as the unset sentinel.
  */
 sealed interface SplitwiseRoute {
+    @Serializable
+    data object Home : SplitwiseRoute
+
     @Serializable
     data object Groups : SplitwiseRoute
 
@@ -64,6 +91,15 @@ sealed interface SplitwiseRoute {
     data object Account : SplitwiseRoute
 
     @Serializable
+    data object Budgets : SplitwiseRoute
+
+    @Serializable
+    data object Recurring : SplitwiseRoute
+
+    @Serializable
+    data object JoinGroup : SplitwiseRoute
+
+    @Serializable
     data class GroupDetail(val groupId: String) : SplitwiseRoute
 
     @Serializable
@@ -74,6 +110,9 @@ sealed interface SplitwiseRoute {
         val expenseId: String? = null,
         val groupId: String? = null,
         val friendId: String? = null,
+        val duplicateOf: String? = null,
+        val quickText: String? = null,
+        val recurring: Boolean = false,
     ) : SplitwiseRoute
 
     @Serializable
@@ -99,39 +138,31 @@ sealed interface SplitwiseRoute {
     ) : SplitwiseRoute
 }
 
-private data class TopLevelDestination(
+private data class Tab(
     val route: SplitwiseRoute,
     val label: String,
     val icon: ImageVector,
-    val contentDescription: String,
+    val offersAddExpense: Boolean = true,
 )
 
-private val topLevelDestinations = listOf(
-    TopLevelDestination(
-        route = SplitwiseRoute.Groups,
-        label = "Groups",
-        icon = Icons.Default.Groups,
-        contentDescription = "Groups tab",
-    ),
-    TopLevelDestination(
-        route = SplitwiseRoute.Friends,
-        label = "Friends",
-        icon = Icons.Default.People,
-        contentDescription = "Friends tab",
-    ),
-    TopLevelDestination(
-        route = SplitwiseRoute.Activity,
-        label = "Activity",
-        icon = Icons.Default.History,
-        contentDescription = "Activity tab",
-    ),
-    TopLevelDestination(
-        route = SplitwiseRoute.Account,
-        label = "Account",
-        icon = Icons.Default.AccountCircle,
-        contentDescription = "Account tab",
-    ),
+private val tabs = listOf(
+    Tab(SplitwiseRoute.Home, "Home", Icons.Default.Home),
+    Tab(SplitwiseRoute.Groups, "Groups", Icons.Default.Groups),
+    Tab(SplitwiseRoute.Friends, "Friends", Icons.Default.People),
+    Tab(SplitwiseRoute.Activity, "Activity", Icons.Default.History, offersAddExpense = false),
+    Tab(SplitwiseRoute.Account, "Account", Icons.Default.AccountCircle, offersAddExpense = false),
 )
+
+/** From this width up, tabs move to the side and content stops stretching. */
+private const val WIDE_LAYOUT_DP = 600
+
+private fun NavHostController.openTab(route: SplitwiseRoute) {
+    navigate(route) {
+        popUpTo(graph.findStartDestination().id) { saveState = true }
+        launchSingleTop = true
+        restoreState = true
+    }
+}
 
 @Composable
 fun SplitwiseNavHost(
@@ -140,281 +171,328 @@ fun SplitwiseNavHost(
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
-    val currentDestination = backStackEntry?.destination
+    val destination = backStackEntry?.destination
     var refreshVersion by rememberSaveable { mutableIntStateOf(0) }
-    val notifyDataChanged = { refreshVersion += 1 }
-
-    val showBottomBar = topLevelDestinations.any { dest ->
-        currentDestination?.hasRoute(dest.route::class) == true
+    val notifyDataChanged = {
+        refreshVersion += 1
+        container.sync.notifyEdited()
     }
-    val showGlobalFab = currentDestination?.hasRoute(SplitwiseRoute.Groups::class) == true ||
-        currentDestination?.hasRoute(SplitwiseRoute.Friends::class) == true ||
-        currentDestination?.hasRoute(SplitwiseRoute.Activity::class) == true
+
+    // Shared groups stay in step while the app is on screen. MainActivity schedules the rest.
+    LaunchedEffect(container) { container.sync.incoming.collect { refreshVersion += 1 } }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(container, lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) { container.sync.run() }
+    }
+
+    val currentTab = tabs.firstOrNull { destination?.hasRoute(it.route::class) == true }
+    val isWide = LocalConfiguration.current.screenWidthDp >= WIDE_LAYOUT_DP
 
     Scaffold(
         modifier = modifier,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
-            if (showBottomBar) {
-                NavigationBar {
-                    topLevelDestinations.forEach { dest ->
-                        val selected = currentDestination?.hasRoute(dest.route::class) == true
+            if (currentTab != null && !isWide) {
+                NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+                    tabs.forEach { tab ->
                         NavigationBarItem(
-                            selected = selected,
-                            onClick = {
-                                navController.navigate(dest.route) {
-                                    popUpTo(navController.graph.findStartDestination().id) {
-                                        saveState = true
-                                    }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            },
-                            icon = {
-                                Icon(
-                                    imageVector = dest.icon,
-                                    contentDescription = dest.contentDescription,
-                                )
-                            },
-                            label = { Text(dest.label, maxLines = 1) },
+                            selected = tab == currentTab,
+                            onClick = { navController.openTab(tab.route) },
+                            icon = { Icon(tab.icon, contentDescription = null) },
+                            label = { TabLabel(tab.label) },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = MaterialTheme.colorScheme.onPrimary,
+                                indicatorColor = MaterialTheme.colorScheme.primary,
+                            ),
                         )
                     }
                 }
             }
         },
         floatingActionButton = {
-            if (showGlobalFab) {
+            if (currentTab?.offersAddExpense == true) {
                 ExtendedFloatingActionButton(
                     onClick = { navController.navigate(SplitwiseRoute.AddEditExpense()) },
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
-                    icon = {
-                        Icon(
-                            imageVector = Icons.Default.Add,
-                            contentDescription = "Add expense",
-                        )
-                    },
+                    icon = { Icon(Icons.Default.Add, contentDescription = "Add expense") },
                     text = { Text("Add expense") },
-                    modifier = Modifier.semantics { contentDescription = "Add new expense" },
                 )
             }
         },
     ) { innerPadding ->
-        NavHost(
-            navController = navController,
-            startDestination = SplitwiseRoute.Groups,
-            modifier = Modifier.padding(innerPadding),
-        ) {
-            composable<SplitwiseRoute.Groups> {
-                GroupsListScreen(
-                    container = container,
-                    refreshVersion = refreshVersion,
-                    onOpenGroup = { groupId ->
-                        navController.navigate(SplitwiseRoute.GroupDetail(groupId))
-                    },
-                    onOpenSearch = {
-                        navController.navigate(SplitwiseRoute.Search())
-                    },
-                    onOpenInsights = {
-                        navController.navigate(SplitwiseRoute.Insights())
-                    },
-                    onDataChanged = notifyDataChanged,
-                )
-            }
-
-            composable<SplitwiseRoute.Friends> {
-                FriendsListScreen(
-                    container = container,
-                    refreshVersion = refreshVersion,
-                    onOpenFriend = { friendId ->
-                        navController.navigate(SplitwiseRoute.FriendDetail(friendId))
-                    },
-                    onOpenSearch = {
-                        navController.navigate(SplitwiseRoute.Search())
-                    },
-                    onOpenInsights = {
-                        navController.navigate(SplitwiseRoute.Insights())
-                    },
-                    onDataChanged = notifyDataChanged,
-                )
-            }
-
-            composable<SplitwiseRoute.Activity> {
-                ActivityFeedScreen(
-                    container = container,
-                    onOpenExpense = { expenseId ->
-                        navController.navigate(SplitwiseRoute.ExpenseDetail(expenseId))
-                    },
-                    onOpenGroup = { groupId ->
-                        navController.navigate(SplitwiseRoute.GroupDetail(groupId))
-                    },
-                    onOpenSearch = {
-                        navController.navigate(SplitwiseRoute.Search())
-                    },
-                    refreshVersion = refreshVersion,
-                    onDataChanged = notifyDataChanged,
-                )
-            }
-
-            composable<SplitwiseRoute.Account> {
-                AccountSettingsScreen(
-                    container = container,
-                    onOpenInsights = {
-                        navController.navigate(SplitwiseRoute.Insights())
-                    },
-                    onOpenSearch = {
-                        navController.navigate(SplitwiseRoute.Search())
-                    },
-                    onDataChanged = notifyDataChanged,
-                )
-            }
-
-            composable<SplitwiseRoute.GroupDetail> { entry ->
-                val route = entry.toRoute<SplitwiseRoute.GroupDetail>()
-                GroupDetailScreen(
-                    container = container,
-                    groupId = route.groupId,
-                    refreshVersion = refreshVersion,
-                    onNavigateBack = { navController.popBackStack() },
-                    onAddExpense = { groupId ->
-                        navController.navigate(SplitwiseRoute.AddEditExpense(groupId = groupId))
-                    },
-                    onOpenExpense = { expenseId ->
-                        navController.navigate(SplitwiseRoute.ExpenseDetail(expenseId))
-                    },
-                    onSettleUp = { groupId, fromUserId, toUserId, amountMinor, currency ->
-                        navController.navigate(
-                            SplitwiseRoute.SettleUp(
-                                groupId = groupId,
-                                fromUserId = fromUserId,
-                                toUserId = toUserId,
-                                amountMinor = amountMinor ?: 0L,
-                                currency = currency,
+        Row(Modifier.fillMaxSize().padding(innerPadding)) {
+            if (currentTab != null && isWide) {
+                NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+                    tabs.forEach { tab ->
+                        NavigationRailItem(
+                            selected = tab == currentTab,
+                            onClick = { navController.openTab(tab.route) },
+                            icon = { Icon(tab.icon, contentDescription = null) },
+                            label = { TabLabel(tab.label) },
+                            colors = NavigationRailItemDefaults.colors(
+                                selectedIconColor = MaterialTheme.colorScheme.onPrimary,
+                                indicatorColor = MaterialTheme.colorScheme.primary,
                             ),
                         )
-                    },
-                    onOpenInsights = { groupId ->
-                        navController.navigate(SplitwiseRoute.Insights(groupId = groupId))
-                    },
-                    onOpenSearch = { groupId ->
-                        navController.navigate(SplitwiseRoute.Search(groupId = groupId))
-                    },
-                    onDataChanged = notifyDataChanged,
-                )
+                    }
+                }
             }
-
-            composable<SplitwiseRoute.FriendDetail> { entry ->
-                val route = entry.toRoute<SplitwiseRoute.FriendDetail>()
-                FriendDetailScreen(
+            Box(Modifier.weight(1f), contentAlignment = Alignment.TopCenter) {
+                AppRoutes(
+                    navController = navController,
                     container = container,
-                    friendId = route.friendId,
                     refreshVersion = refreshVersion,
-                    onNavigateBack = { navController.popBackStack() },
-                    onAddExpense = { friendId ->
-                        navController.navigate(SplitwiseRoute.AddEditExpense(friendId = friendId))
-                    },
-                    onOpenExpense = { expenseId ->
-                        navController.navigate(SplitwiseRoute.ExpenseDetail(expenseId))
-                    },
-                    onOpenGroup = { groupId ->
-                        navController.navigate(SplitwiseRoute.GroupDetail(groupId))
-                    },
-                    onSettleUp = { friendId, fromUserId, toUserId, amountMinor, currency ->
-                        navController.navigate(
-                            SplitwiseRoute.SettleUp(
-                                friendId = friendId,
-                                fromUserId = fromUserId,
-                                toUserId = toUserId,
-                                amountMinor = amountMinor ?: 0L,
-                                currency = currency,
-                            ),
-                        )
-                    },
-                    onOpenSearch = { friendId ->
-                        navController.navigate(SplitwiseRoute.Search(friendId = friendId))
-                    },
-                    onDataChanged = notifyDataChanged,
+                    notifyDataChanged = notifyDataChanged,
+                    modifier = Modifier.widthIn(max = 720.dp).fillMaxSize(),
                 )
             }
+        }
+    }
+}
 
-            composable<SplitwiseRoute.AddEditExpense> { entry ->
-                val route = entry.toRoute<SplitwiseRoute.AddEditExpense>()
-                AddEditExpenseScreen(
-                    container = container,
-                    expenseId = route.expenseId,
-                    initialGroupId = route.groupId,
-                    initialFriendId = route.friendId,
-                    onNavigateBack = { navController.popBackStack() },
-                    onSaved = { savedExpenseId ->
-                        notifyDataChanged()
-                        if (route.expenseId != null || savedExpenseId == null) {
-                            navController.popBackStack()
-                        } else {
-                            navController.navigate(SplitwiseRoute.ExpenseDetail(savedExpenseId)) {
-                                popUpTo<SplitwiseRoute.AddEditExpense> { inclusive = true }
-                            }
-                        }
-                    },
-                )
-            }
+/** Five labels share the width, so they stop growing before they would be cut off. */
+@Composable
+private fun TabLabel(text: String) {
+    val density = LocalDensity.current
+    val capped = Density(density.density, density.fontScale.coerceAtMost(1.15f))
+    CompositionLocalProvider(LocalDensity provides capped) { Text(text, maxLines = 1) }
+}
 
-            composable<SplitwiseRoute.ExpenseDetail> { entry ->
-                val route = entry.toRoute<SplitwiseRoute.ExpenseDetail>()
-                ExpenseDetailScreen(
-                    container = container,
-                    expenseId = route.expenseId,
-                    refreshVersion = refreshVersion,
-                    onNavigateBack = { navController.popBackStack() },
-                    onEditExpense = { expenseId ->
-                        navController.navigate(SplitwiseRoute.AddEditExpense(expenseId = expenseId))
-                    },
-                    onOpenGroup = { groupId ->
-                        navController.navigate(SplitwiseRoute.GroupDetail(groupId))
-                    },
-                    onDataChanged = notifyDataChanged,
-                )
-            }
+@Composable
+private fun AppRoutes(
+    navController: NavHostController,
+    container: AppContainer,
+    refreshVersion: Int,
+    notifyDataChanged: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val back: () -> Unit = { navController.popBackStack() }
+    val openExpense = { id: String -> navController.navigate(SplitwiseRoute.ExpenseDetail(id)) }
+    val openGroup = { id: String -> navController.navigate(SplitwiseRoute.GroupDetail(id)) }
+    val openFriend = { id: String -> navController.navigate(SplitwiseRoute.FriendDetail(id)) }
+    val openSearch = { navController.navigate(SplitwiseRoute.Search()) }
+    val openInsights = { navController.navigate(SplitwiseRoute.Insights()) }
 
-            composable<SplitwiseRoute.SettleUp> { entry ->
-                val route = entry.toRoute<SplitwiseRoute.SettleUp>()
-                SettleUpScreen(
-                    container = container,
-                    groupId = route.groupId,
-                    friendId = route.friendId,
-                    initialFromUserId = route.fromUserId,
-                    initialToUserId = route.toUserId,
-                    initialAmountMinor = route.amountMinor.takeIf { it > 0L },
-                    initialCurrency = route.currency,
-                    onNavigateBack = { navController.popBackStack() },
-                    onSettled = {
-                        notifyDataChanged()
+    NavHost(
+        navController = navController,
+        startDestination = SplitwiseRoute.Home,
+        modifier = modifier,
+        enterTransition = { fadeIn() },
+        exitTransition = { fadeOut() },
+    ) {
+        composable<SplitwiseRoute.Home> {
+            HomeScreen(
+                container = container,
+                refreshVersion = refreshVersion,
+                onQuickAdd = { text -> navController.navigate(SplitwiseRoute.AddEditExpense(quickText = text)) },
+                onOpenFriend = openFriend,
+                onOpenFriends = { navController.openTab(SplitwiseRoute.Friends) },
+                onOpenGroups = { navController.openTab(SplitwiseRoute.Groups) },
+                onJoinGroup = { navController.navigate(SplitwiseRoute.JoinGroup) },
+                onOpenExpense = openExpense,
+                onOpenActivity = { navController.openTab(SplitwiseRoute.Activity) },
+                onOpenBudgets = { navController.navigate(SplitwiseRoute.Budgets) },
+                onOpenRecurring = { navController.navigate(SplitwiseRoute.Recurring) },
+                onOpenInsights = openInsights,
+                onOpenSearch = openSearch,
+                onDataChanged = notifyDataChanged,
+            )
+        }
+
+        composable<SplitwiseRoute.Groups> {
+            GroupsListScreen(
+                container = container,
+                refreshVersion = refreshVersion,
+                onOpenGroup = openGroup,
+                onJoinGroup = { navController.navigate(SplitwiseRoute.JoinGroup) },
+                onOpenSearch = openSearch,
+                onDataChanged = notifyDataChanged,
+            )
+        }
+
+        composable<SplitwiseRoute.JoinGroup> {
+            JoinGroupScreen(
+                container = container,
+                onNavigateBack = back,
+                onOpenGroup = { groupId ->
+                    navController.navigate(SplitwiseRoute.GroupDetail(groupId)) {
+                        popUpTo<SplitwiseRoute.JoinGroup> { inclusive = true }
+                    }
+                },
+                onDataChanged = notifyDataChanged,
+            )
+        }
+
+        composable<SplitwiseRoute.Friends> {
+            FriendsListScreen(
+                container = container,
+                refreshVersion = refreshVersion,
+                onOpenFriend = openFriend,
+                onDataChanged = notifyDataChanged,
+            )
+        }
+
+        composable<SplitwiseRoute.Activity> {
+            ActivityFeedScreen(
+                container = container,
+                onOpenExpense = openExpense,
+                onOpenGroup = openGroup,
+                refreshVersion = refreshVersion,
+                onDataChanged = notifyDataChanged,
+            )
+        }
+
+        composable<SplitwiseRoute.Account> {
+            AccountSettingsScreen(
+                container = container,
+                onOpenInsights = openInsights,
+                onOpenBudgets = { navController.navigate(SplitwiseRoute.Budgets) },
+                onOpenRecurring = { navController.navigate(SplitwiseRoute.Recurring) },
+                onDataChanged = notifyDataChanged,
+            )
+        }
+
+        composable<SplitwiseRoute.Budgets> {
+            BudgetsScreen(container = container, onNavigateBack = back, onDataChanged = notifyDataChanged)
+        }
+
+        composable<SplitwiseRoute.Recurring> {
+            RecurringScreen(
+                container = container,
+                refreshVersion = refreshVersion,
+                onNavigateBack = back,
+                onAddRecurring = { navController.navigate(SplitwiseRoute.AddEditExpense(recurring = true)) },
+                onDataChanged = notifyDataChanged,
+            )
+        }
+
+        composable<SplitwiseRoute.GroupDetail> { entry ->
+            GroupDetailScreen(
+                container = container,
+                groupId = entry.toRoute<SplitwiseRoute.GroupDetail>().groupId,
+                refreshVersion = refreshVersion,
+                onNavigateBack = back,
+                onAddExpense = { groupId ->
+                    navController.navigate(SplitwiseRoute.AddEditExpense(groupId = groupId))
+                },
+                onOpenExpense = openExpense,
+                onSettleUp = { groupId, fromUserId, toUserId, amountMinor, currency ->
+                    navController.navigate(
+                        SplitwiseRoute.SettleUp(
+                            groupId = groupId,
+                            fromUserId = fromUserId,
+                            toUserId = toUserId,
+                            amountMinor = amountMinor ?: 0L,
+                            currency = currency,
+                        ),
+                    )
+                },
+                onOpenInsights = { groupId ->
+                    navController.navigate(SplitwiseRoute.Insights(groupId = groupId))
+                },
+                onOpenSearch = { groupId ->
+                    navController.navigate(SplitwiseRoute.Search(groupId = groupId))
+                },
+                onDataChanged = notifyDataChanged,
+            )
+        }
+
+        composable<SplitwiseRoute.FriendDetail> { entry ->
+            FriendDetailScreen(
+                container = container,
+                friendId = entry.toRoute<SplitwiseRoute.FriendDetail>().friendId,
+                refreshVersion = refreshVersion,
+                onNavigateBack = back,
+                onAddExpense = { friendId ->
+                    navController.navigate(SplitwiseRoute.AddEditExpense(friendId = friendId))
+                },
+                onOpenExpense = openExpense,
+                onOpenGroup = openGroup,
+                onSettleUp = { friendId ->
+                    navController.navigate(SplitwiseRoute.SettleUp(friendId = friendId))
+                },
+                onOpenSearch = { friendId ->
+                    navController.navigate(SplitwiseRoute.Search(friendId = friendId))
+                },
+                onDataChanged = notifyDataChanged,
+            )
+        }
+
+        composable<SplitwiseRoute.AddEditExpense> { entry ->
+            val route = entry.toRoute<SplitwiseRoute.AddEditExpense>()
+            AddEditExpenseScreen(
+                container = container,
+                expenseId = route.expenseId,
+                initialGroupId = route.groupId,
+                initialFriendId = route.friendId,
+                duplicateOf = route.duplicateOf,
+                quickText = route.quickText,
+                startRecurring = route.recurring,
+                onNavigateBack = back,
+                onSaved = { savedExpenseId ->
+                    notifyDataChanged()
+                    if (route.expenseId != null || route.recurring || savedExpenseId == null) {
                         navController.popBackStack()
-                    },
-                )
-            }
+                    } else {
+                        navController.navigate(SplitwiseRoute.ExpenseDetail(savedExpenseId)) {
+                            popUpTo<SplitwiseRoute.AddEditExpense> { inclusive = true }
+                        }
+                    }
+                },
+            )
+        }
 
-            composable<SplitwiseRoute.Insights> { entry ->
-                val route = entry.toRoute<SplitwiseRoute.Insights>()
-                InsightsScreen(
-                    container = container,
-                    initialGroupId = route.groupId,
-                    onNavigateBack = { navController.popBackStack() },
-                    refreshVersion = refreshVersion,
-                )
-            }
+        composable<SplitwiseRoute.ExpenseDetail> { entry ->
+            ExpenseDetailScreen(
+                container = container,
+                expenseId = entry.toRoute<SplitwiseRoute.ExpenseDetail>().expenseId,
+                refreshVersion = refreshVersion,
+                onNavigateBack = back,
+                onEditExpense = { expenseId ->
+                    navController.navigate(SplitwiseRoute.AddEditExpense(expenseId = expenseId))
+                },
+                onDuplicateExpense = { expenseId ->
+                    navController.navigate(SplitwiseRoute.AddEditExpense(duplicateOf = expenseId))
+                },
+                onOpenGroup = openGroup,
+                onDataChanged = notifyDataChanged,
+            )
+        }
 
-            composable<SplitwiseRoute.Search> { entry ->
-                val route = entry.toRoute<SplitwiseRoute.Search>()
-                SearchScreen(
-                    container = container,
-                    initialGroupId = route.groupId,
-                    initialFriendId = route.friendId,
-                    onOpenExpense = { expenseId ->
-                        navController.navigate(SplitwiseRoute.ExpenseDetail(expenseId))
-                    },
-                    onNavigateBack = { navController.popBackStack() },
-                )
-            }
+        composable<SplitwiseRoute.SettleUp> { entry ->
+            val route = entry.toRoute<SplitwiseRoute.SettleUp>()
+            SettleUpScreen(
+                container = container,
+                groupId = route.groupId,
+                friendId = route.friendId,
+                initialFromUserId = route.fromUserId,
+                initialToUserId = route.toUserId,
+                initialAmountMinor = route.amountMinor.takeIf { it > 0L },
+                initialCurrency = route.currency,
+                onNavigateBack = back,
+                onDataChanged = notifyDataChanged,
+            )
+        }
+
+        composable<SplitwiseRoute.Insights> { entry ->
+            InsightsScreen(
+                container = container,
+                initialGroupId = entry.toRoute<SplitwiseRoute.Insights>().groupId,
+                onNavigateBack = back,
+                refreshVersion = refreshVersion,
+            )
+        }
+
+        composable<SplitwiseRoute.Search> { entry ->
+            val route = entry.toRoute<SplitwiseRoute.Search>()
+            SearchScreen(
+                container = container,
+                initialGroupId = route.groupId,
+                initialFriendId = route.friendId,
+                onOpenExpense = openExpense,
+                onNavigateBack = back,
+            )
         }
     }
 }

@@ -6,17 +6,25 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import com.splitwiseclone.bridge.CurrencyAmount
 import com.splitwiseclone.bridge.MoneyFormatter
 import com.splitwiseclone.ui.theme.SplitwiseTheme
+import com.splitwiseclone.ui.theme.tabular
 
-/**
- * Displays a signed net balance using Emerald for owed-to-you (`> 0`),
- * Coral for you-owe (`< 0`), and muted slate for settled (`== 0`).
- */
+/** Green when money is coming to you, coral when you owe it, muted at zero. */
+@Composable
+fun balanceColor(amountMinor: Long): Color = when {
+    amountMinor > 0L -> SplitwiseTheme.colors.owedColor
+    amountMinor < 0L -> SplitwiseTheme.colors.oweColor
+    else -> SplitwiseTheme.colors.settledColor
+}
+
+/** A signed balance as words plus an amount, so the direction never depends on colour alone. */
 @Composable
 fun BalanceText(
     amountMinor: Long,
@@ -25,51 +33,95 @@ fun BalanceText(
     labelPositive: String = "owes you",
     labelNegative: String = "you owe",
     labelZero: String = "settled up",
-    showLabel: Boolean = true,
     amountStyle: TextStyle = MaterialTheme.typography.titleMedium,
-    labelStyle: TextStyle = MaterialTheme.typography.labelSmall,
     horizontalAlignment: Alignment.Horizontal = Alignment.End,
-    minorUnitDigits: Int = MoneyFormatter.minorUnitDigits(currency),
+    approximate: Boolean = false,
 ) {
-    val extended = SplitwiseTheme.colors
-    val color = when {
-        amountMinor > 0L -> extended.owedColor
-        amountMinor < 0L -> extended.oweColor
-        else -> extended.settledColor
-    }
-    val formatted = MoneyFormatter.format(
-        amountMinor = amountMinor,
-        currencyCode = currency,
-        minorUnitDigits = minorUnitDigits,
-        absolute = true,
-    )
+    val formatted = (if (approximate) "≈ " else "") + MoneyFormatter.format(amountMinor, currency, absolute = true)
     val label = when {
         amountMinor > 0L -> labelPositive
         amountMinor < 0L -> labelNegative
         else -> labelZero
     }
-    val spoken = if (amountMinor == 0L) labelZero else "$label $formatted"
-
     Column(
-        modifier = modifier.semantics(mergeDescendants = true) {
-            contentDescription = spoken
+        modifier = modifier.clearAndSetSemantics {
+            contentDescription = if (amountMinor == 0L) labelZero else "$label $formatted"
         },
         horizontalAlignment = horizontalAlignment,
     ) {
-        if (showLabel) {
-            Text(
-                text = label,
-                style = labelStyle,
-                color = color,
-            )
-        }
-        if (amountMinor != 0L || !showLabel) {
+        if (amountMinor != 0L) {
             Text(
                 text = formatted,
-                style = amountStyle.copy(fontWeight = FontWeight.SemiBold),
-                color = color,
+                style = amountStyle.copy(fontWeight = FontWeight.SemiBold).tabular,
+                color = balanceColor(amountMinor),
                 maxLines = 1,
+            )
+        }
+        // With no amount above it, the label is the headline wherever the amount would have been large.
+        val headline = amountMinor == 0L && amountStyle.fontSize.value > 20f
+        Text(
+            text = label,
+            style = if (headline) MaterialTheme.typography.titleLarge else MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+        )
+    }
+}
+
+/** One [BalanceText] per currency; "settled up" when there is nothing outstanding. */
+@Composable
+fun BalancesColumn(
+    balances: List<CurrencyAmount>,
+    fallbackCurrency: String,
+    modifier: Modifier = Modifier,
+    labelPositive: String = "owes you",
+    labelNegative: String = "you owe",
+    labelZero: String = "settled up",
+    amountStyle: TextStyle = MaterialTheme.typography.titleMedium,
+    horizontalAlignment: Alignment.Horizontal = Alignment.End,
+) {
+    val open = balances.filter { it.amountMinor != 0L }
+        .ifEmpty { listOf(CurrencyAmount(fallbackCurrency, 0L)) }
+    Column(modifier = modifier, horizontalAlignment = horizontalAlignment) {
+        open.forEach { balance ->
+            BalanceText(
+                amountMinor = balance.amountMinor,
+                currency = balance.currency,
+                labelPositive = labelPositive,
+                labelNegative = labelNegative,
+                labelZero = labelZero,
+                amountStyle = amountStyle,
+                horizontalAlignment = horizontalAlignment,
             )
         }
     }
 }
+
+/**
+ * A balance for a list row. Several currencies are added up at the saved exchange rates so every
+ * row stays the same height; opening the row shows each one exactly.
+ */
+@Composable
+fun RowBalance(
+    balances: List<CurrencyAmount>,
+    convertedMinor: Long,
+    displayCurrency: String,
+    labelPositive: String = "owes you",
+    labelNegative: String = "you owe",
+) {
+    val open = balances.filter { it.amountMinor != 0L }
+    val single = open.singleOrNull()
+    BalanceText(
+        amountMinor = if (open.size > 1) convertedMinor else single?.amountMinor ?: 0L,
+        currency = if (open.size > 1) displayCurrency else single?.currency ?: displayCurrency,
+        labelPositive = labelPositive,
+        labelNegative = labelNegative,
+        labelZero = if (open.size > 1) "about even" else "settled up",
+        amountStyle = MaterialTheme.typography.titleSmall,
+        approximate = open.size > 1,
+    )
+}
+
+/** "4 currencies" when a [RowBalance] is an estimate, so the ≈ explains itself. */
+fun currencyNote(balances: List<CurrencyAmount>): String? =
+    balances.count { it.amountMinor != 0L }.takeIf { it > 1 }?.let { "$it currencies" }

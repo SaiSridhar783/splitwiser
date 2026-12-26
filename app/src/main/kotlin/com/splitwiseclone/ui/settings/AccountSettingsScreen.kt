@@ -7,65 +7,54 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CurrencyExchange
-import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Insights
+import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.PieChart
+import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Science
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -76,12 +65,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -95,24 +81,27 @@ import com.splitwiseclone.bridge.ExportFileResponse
 import com.splitwiseclone.bridge.FxRatesSnapshot
 import com.splitwiseclone.bridge.MoneyFormatter
 import com.splitwiseclone.bridge.User
+import com.splitwiseclone.ui.components.AppTextField
+import com.splitwiseclone.ui.components.AppTopBar
 import com.splitwiseclone.ui.components.AvatarCircle
+import com.splitwiseclone.ui.components.BusyIndicator
+import com.splitwiseclone.ui.components.ChipFlow
+import com.splitwiseclone.ui.components.ChoiceChip
 import com.splitwiseclone.ui.components.ConfirmDeleteDialog
 import com.splitwiseclone.ui.components.ErrorBanner
-import com.splitwiseclone.ui.components.LoadingOverlay
+import com.splitwiseclone.ui.components.IconTile
+import com.splitwiseclone.ui.components.ListCard
+import com.splitwiseclone.ui.components.ListRow
+import com.splitwiseclone.ui.components.PersonFields
+import com.splitwiseclone.ui.components.PersonForm
+import com.splitwiseclone.ui.components.RowChevron
+import com.splitwiseclone.ui.components.RowDivider
 import com.splitwiseclone.ui.components.SectionHeader
+import com.splitwiseclone.ui.components.SwitchRow
+import com.splitwiseclone.ui.components.currencyLabel
+import com.splitwiseclone.ui.share.rememberSignIn
 import com.splitwiseclone.ui.theme.ThemeMode
 import kotlinx.coroutines.launch
-
-private val AvatarPalette = listOf(
-    "#1CC29F",
-    "#0F766E",
-    "#FF652F",
-    "#2563EB",
-    "#7C3AED",
-    "#DB2777",
-    "#D97706",
-    "#475569",
-)
 
 private val ReminderIntervalOptions = listOf(6, 12, 24, 48, 168)
 
@@ -121,7 +110,8 @@ private val ReminderIntervalOptions = listOf(6, 12, 24, 48, 168)
 fun AccountSettingsScreen(
     container: AppContainer,
     onOpenInsights: () -> Unit,
-    onOpenSearch: () -> Unit,
+    onOpenBudgets: () -> Unit,
+    onOpenRecurring: () -> Unit,
     onDataChanged: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -148,6 +138,23 @@ fun AccountSettingsScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val cloudUser by container.sync.user.collectAsStateWithLifecycle()
+    val signIn = rememberSignIn(container.sync) { restored, error ->
+        when {
+            error != null -> viewModel.notifyMessage(error, isError = true)
+            restored != null -> {
+                viewModel.refresh()
+                onDataChanged()
+                viewModel.notifyMessage(
+                    when (restored) {
+                        0 -> "Signed in"
+                        1 -> "Signed in. 1 group is back."
+                        else -> "Signed in. $restored groups are back."
+                    },
+                )
+            }
+        }
+    }
 
     var showProfileDialog by remember { mutableStateOf(false) }
     var showCurrencyDialog by remember { mutableStateOf(false) }
@@ -240,432 +247,258 @@ fun AccountSettingsScreen(
     }
 
     Scaffold(
-        modifier = modifier.fillMaxSize(),
-        topBar = {
-            TopAppBar(title = { Text("Account & settings") })
-        },
+        modifier = modifier,
+        contentWindowInsets = WindowInsets.statusBars,
+        topBar = { AppTopBar(title = "Account") },
         snackbarHost = { SnackbarHost(snackbarHostState) },
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-        ) {
+    ) { padding ->
+        Box(Modifier.fillMaxSize().padding(padding)) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp),
             ) {
-                if (!state.errorMessage.isNullOrBlank()) {
+                if (state.errorMessage != null && !showFxDialog) {
                     item(key = "error") {
                         ErrorBanner(
                             message = state.errorMessage.orEmpty(),
                             onRetry = viewModel::refresh,
                             onDismiss = viewModel::clearError,
+                            modifier = Modifier.padding(bottom = 12.dp),
                         )
                     }
                 }
 
-                // ── Profile Hero ─────────────────────────────────────────────
                 item(key = "profile") {
                     val user = state.currentUser
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                        ),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            AvatarCircle(
-                                name = user?.name ?: "You",
-                                colorHex = user?.avatarColor,
-                                size = 56.dp,
-                            )
-                            Spacer(modifier = Modifier.width(14.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = user?.name ?: "Your Account",
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                )
-                                if (!user?.email.isNullOrBlank()) {
-                                    Text(
-                                        text = user?.email.orEmpty(),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                if (!user?.phone.isNullOrBlank()) {
-                                    Text(
-                                        text = user?.phone.orEmpty(),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                if (!user?.upiId.isNullOrBlank()) {
-                                    Text(
-                                        text = "UPI: ${user?.upiId}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                }
-                            }
-                            IconButton(
-                                onClick = { showProfileDialog = true },
-                                modifier = Modifier.semantics {
-                                    contentDescription = "Edit profile"
-                                },
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Edit,
-                                    contentDescription = "Edit profile",
-                                )
-                            }
-                        }
+                    ListCard {
+                        ListRow(
+                            title = user?.name ?: "You",
+                            subtitle = listOfNotNull(user?.email, user?.phone, user?.upiId)
+                                .firstOrNull { it.isNotBlank() } ?: "Add your name and contact details",
+                            onClick = { showProfileDialog = true },
+                            leading = { AvatarCircle(user?.name ?: "You", user?.avatarColor, size = 56.dp) },
+                            trailing = { Icon(Icons.Default.Edit, contentDescription = "Edit profile") },
+                        )
                     }
                 }
 
-                // ── Quick Shortcuts ──────────────────────────────────────────
-                item(key = "shortcuts") {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        OutlinedButton(
-                            onClick = onOpenInsights,
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.BarChart,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Insights")
-                        }
-                        OutlinedButton(
-                            onClick = onOpenSearch,
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Search,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Search")
-                        }
-                    }
-                }
-
-                // ── Preferences ──────────────────────────────────────────────
-                item(key = "prefs_header") { SectionHeader(title = "Preferences") }
-
-                item(key = "prefs_card") {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                        ),
-                    ) {
-                        Column(modifier = Modifier.padding(vertical = 4.dp)) {
-                            SettingsClickRow(
-                                icon = Icons.Default.CurrencyExchange,
-                                title = "Default currency",
-                                subtitle = "${state.settings.defaultCurrency} (${
-                                    MoneyFormatter.currencySymbol(state.settings.defaultCurrency).trim()
-                                })",
-                                onClick = { showCurrencyDialog = true },
-                            )
-                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                            SettingsClickRow(
-                                icon = Icons.Default.CurrencyExchange,
-                                title = "Exchange rates (FX)",
-                                subtitle = "${state.fxRates?.rates?.size ?: 0} currencies relative to USD",
-                                onClick = { showFxDialog = true },
-                            )
-                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-
-                            // Theme mode toggle
-                            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = Icons.Default.DarkMode,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(22.dp),
-                                    )
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Text(
-                                        text = "Appearance",
-                                        style = MaterialTheme.typography.bodyLarge,
-                                    )
-                                }
-                                Spacer(modifier = Modifier.height(10.dp))
-                                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                                    val modes = listOf(
-                                        ThemeMode.SYSTEM to "System",
-                                        ThemeMode.LIGHT to "Light",
-                                        ThemeMode.DARK to "Dark",
-                                    )
-                                    modes.forEachIndexed { index, (mode, label) ->
-                                        SegmentedButton(
-                                            selected = state.activeThemeMode == mode,
-                                            onClick = { viewModel.updateThemeMode(mode) },
-                                            shape = SegmentedButtonDefaults.itemShape(
-                                                index = index,
-                                                count = modes.size,
-                                            ),
-                                        ) {
-                                            Text(label)
+                if (container.sync.available) {
+                    item(key = "google") {
+                        val account = cloudUser
+                        ListCard(Modifier.padding(top = 12.dp)) {
+                            ListRow(
+                                title = if (account == null) "Sign in with Google" else "Signed in with Google",
+                                subtitle = account?.email ?: "To share groups, and get them back on a new phone",
+                                subtitleMaxLines = 2,
+                                onClick = signIn.takeIf { account == null },
+                                leading = { IconTile(Icons.Default.AccountCircle) },
+                                trailing = {
+                                    if (account == null) {
+                                        RowChevron()
+                                    } else {
+                                        TextButton(onClick = { scope.launch { container.sync.signOut() } }) {
+                                            Text("Sign out")
                                         }
                                     }
+                                },
+                            )
+                        }
+                    }
+                }
+
+                item(key = "money_header") { SectionHeader("Money") }
+                item(key = "money") {
+                    ListCard {
+                        SettingsRow(Icons.Default.PieChart, "Budgets", onClick = onOpenBudgets)
+                        RowDivider()
+                        SettingsRow(Icons.Default.Repeat, "Recurring bills", onClick = onOpenRecurring)
+                        RowDivider()
+                        SettingsRow(Icons.Default.Insights, "Insights", onClick = onOpenInsights)
+                        RowDivider()
+                        SettingsRow(
+                            icon = Icons.Default.Payments,
+                            title = "Main currency",
+                            subtitle = "Totals are shown in ${currencyLabel(state.settings.defaultCurrency)}",
+                            onClick = { showCurrencyDialog = true },
+                        )
+                        RowDivider()
+                        SettingsRow(
+                            icon = Icons.Default.CurrencyExchange,
+                            title = "Exchange rates",
+                            subtitle = "Set by you, not updated online",
+                            onClick = { showFxDialog = true },
+                        )
+                    }
+                }
+
+                item(key = "app_header") { SectionHeader("App") }
+                item(key = "app") {
+                    ListCard {
+                        Column(Modifier.padding(16.dp)) {
+                            Text("Appearance", style = MaterialTheme.typography.titleMedium)
+                            Spacer(Modifier.height(10.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf(
+                                    ThemeMode.SYSTEM to "Automatic",
+                                    ThemeMode.LIGHT to "Light",
+                                    ThemeMode.DARK to "Dark",
+                                ).forEach { (mode, label) ->
+                                    ChoiceChip(
+                                        label = label,
+                                        selected = state.activeThemeMode == mode,
+                                        onClick = { viewModel.updateThemeMode(mode) },
+                                    )
                                 }
                             }
-                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-
-                            // Biometric / App Lock
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Lock,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(22.dp),
-                                )
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "App lock (Biometric)",
-                                        style = MaterialTheme.typography.bodyLarge,
+                        }
+                        RowDivider()
+                        SwitchRow(
+                            title = "App lock",
+                            subtitle = "Ask for your fingerprint, face or PIN when the app opens",
+                            checked = state.settings.appLockEnabled,
+                            onCheckedChange = { enable ->
+                                if (!enable) {
+                                    viewModel.setAppLockEnabled(false)
+                                } else if (!container.appLockManager.canAuthenticate()) {
+                                    viewModel.notifyMessage(
+                                        "Set up a screen lock on this phone first.",
+                                        isError = true,
                                     )
-                                    Text(
-                                        text = "Require fingerprint, face, or device PIN on launch",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                } else if (activity != null) {
+                                    container.appLockManager.authenticate(
+                                        activity = activity,
+                                        title = "Turn on app lock",
+                                        subtitle = "Confirm it is you.",
+                                        onSuccess = { viewModel.setAppLockEnabled(true) },
+                                        onError = { msg -> viewModel.notifyMessage(msg, isError = true) },
                                     )
+                                } else {
+                                    viewModel.setAppLockEnabled(true)
                                 }
-                                Switch(
-                                    checked = state.settings.appLockEnabled,
-                                    onCheckedChange = { enable ->
-                                        if (!enable) {
-                                            viewModel.setAppLockEnabled(false)
-                                        } else if (!container.appLockManager.canAuthenticate()) {
-                                            viewModel.notifyMessage(
-                                                "Set up screen lock or biometrics on this device first.",
-                                                isError = true,
-                                            )
-                                        } else if (activity != null) {
-                                            container.appLockManager.authenticate(
-                                                activity = activity,
-                                                title = "Enable app lock",
-                                                subtitle = "Confirm identity to protect your ledger.",
-                                                onSuccess = { viewModel.setAppLockEnabled(true) },
-                                                onError = { msg -> viewModel.notifyMessage(msg, isError = true) },
-                                            )
-                                        } else {
-                                            viewModel.setAppLockEnabled(true)
-                                        }
-                                    },
-                                )
-                            }
-                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-
-                            // Recurring reminders
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
+                            },
+                        )
+                        RowDivider()
+                        SwitchRow(
+                            title = "Add recurring bills in the background",
+                            subtitle = "And notify you when one is added",
+                            checked = state.settings.remindersEnabled,
+                            onCheckedChange = { enable ->
+                                if (enable &&
+                                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                    !container.reminderScheduler.hasNotificationPermission()
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Notifications,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(22.dp),
-                                    )
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Recurring reminders",
-                                            style = MaterialTheme.typography.bodyLarge,
-                                        )
-                                        Text(
-                                            text = "Auto-generate due bills every ${state.settings.reminderIntervalHours}h",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                    Switch(
-                                        checked = state.settings.remindersEnabled,
-                                        onCheckedChange = { enable ->
-                                            if (enable &&
-                                                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                                                !container.reminderScheduler.hasNotificationPermission()
-                                            ) {
-                                                pendingReminderInterval = state.settings.reminderIntervalHours
-                                                notificationPermissionLauncher.launch(
-                                                    Manifest.permission.POST_NOTIFICATIONS,
-                                                )
-                                            } else {
-                                                viewModel.updateReminders(
-                                                    enabled = enable,
-                                                    intervalHours = state.settings.reminderIntervalHours,
-                                                )
-                                            }
-                                        },
+                                    pendingReminderInterval = state.settings.reminderIntervalHours
+                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    viewModel.updateReminders(
+                                        enabled = enable,
+                                        intervalHours = state.settings.reminderIntervalHours,
                                     )
                                 }
-
-                                if (state.settings.remindersEnabled) {
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        ReminderIntervalOptions.forEach { hours ->
-                                            val label = if (hours == 168) "Weekly" else "${hours}h"
-                                            FilterChip(
-                                                selected = state.settings.reminderIntervalHours == hours,
-                                                onClick = {
-                                                    viewModel.updateReminders(enabled = true, intervalHours = hours)
-                                                },
-                                                label = { Text(label) },
-                                            )
-                                        }
-                                    }
-                                    TextButton(onClick = viewModel::runDueRecurringNow) {
-                                        Icon(
-                                            imageVector = Icons.Default.PlayArrow,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp),
+                            },
+                        )
+                        if (state.settings.remindersEnabled) {
+                            Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
+                                ChipFlow {
+                                    ReminderIntervalOptions.forEach { hours ->
+                                        ChoiceChip(
+                                            label = when {
+                                                hours < 24 -> "Every $hours hours"
+                                                hours == 24 -> "Daily"
+                                                hours == 168 -> "Weekly"
+                                                else -> "Every ${hours / 24} days"
+                                            },
+                                            selected = state.settings.reminderIntervalHours == hours,
+                                            onClick = {
+                                                viewModel.updateReminders(enabled = true, intervalHours = hours)
+                                            },
                                         )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text("Check due recurring bills now")
                                     }
                                 }
+                                TextButton(
+                                    onClick = viewModel::runDueRecurringNow,
+                                    contentPadding = PaddingValues(0.dp),
+                                ) { Text("Check for due bills now") }
                             }
                         }
                     }
                 }
 
-                // ── Backup & Data ────────────────────────────────────────────
-                item(key = "data_header") { SectionHeader(title = "Backup & data") }
-
-                item(key = "data_card") {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                        ),
-                    ) {
-                        Column(modifier = Modifier.padding(vertical = 4.dp)) {
-                            SettingsClickRow(
-                                icon = Icons.Default.Download,
-                                title = "Export JSON backup",
-                                subtitle = "Save full ledger backup to device storage (SAF)",
-                                onClick = { viewModel.prepareBackupExport(BackupExportAction.SAVE_SAF) },
-                            )
-                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                            SettingsClickRow(
-                                icon = Icons.Default.Share,
-                                title = "Share JSON backup",
-                                subtitle = "Send backup file via another app",
-                                onClick = { viewModel.prepareBackupExport(BackupExportAction.SHARE) },
-                            )
-                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                            SettingsClickRow(
-                                icon = Icons.Default.Upload,
-                                title = "Restore JSON backup",
-                                subtitle = "Import a previously exported backup file (SAF)",
-                                onClick = {
-                                    openBackupLauncher.launch(
-                                        arrayOf("application/json", "text/plain", "*/*"),
-                                    )
-                                },
-                            )
-                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                            SettingsClickRow(
-                                icon = Icons.Default.Science,
-                                title = "Load demo / sample data",
-                                subtitle = "Populate realistic trips, roommates, and split bills",
-                                onClick = { showSampleDataConfirm = true },
-                            )
-                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                            SettingsClickRow(
-                                icon = Icons.Default.DeleteForever,
-                                title = "Reset all data",
-                                subtitle = "Permanently wipe all local expenses, groups, and friends",
-                                tint = MaterialTheme.colorScheme.error,
-                                onClick = { showResetStep1 = true },
-                            )
-                        }
+                item(key = "data_header") { SectionHeader("Your data") }
+                item(key = "data") {
+                    ListCard {
+                        SettingsRow(
+                            icon = Icons.Default.Download,
+                            title = "Save a backup",
+                            subtitle = "Everything except receipt photos",
+                            onClick = { viewModel.prepareBackupExport(BackupExportAction.SAVE_SAF) },
+                        )
+                        RowDivider()
+                        SettingsRow(
+                            icon = Icons.Default.Share,
+                            title = "Share a backup",
+                            onClick = { viewModel.prepareBackupExport(BackupExportAction.SHARE) },
+                        )
+                        RowDivider()
+                        SettingsRow(
+                            icon = Icons.Default.Upload,
+                            title = "Restore a backup",
+                            subtitle = "Replaces what is on this phone",
+                            onClick = {
+                                openBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                            },
+                        )
+                        RowDivider()
+                        SettingsRow(
+                            icon = Icons.Default.Science,
+                            title = "Load sample data",
+                            subtitle = "Replaces what is on this phone",
+                            onClick = { showSampleDataConfirm = true },
+                        )
+                        RowDivider()
+                        ListRow(
+                            title = "Erase everything",
+                            titleColor = MaterialTheme.colorScheme.error,
+                            onClick = { showResetStep1 = true },
+                            leading = {
+                                IconTile(
+                                    icon = Icons.Default.DeleteForever,
+                                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                                    background = MaterialTheme.colorScheme.errorContainer,
+                                )
+                            },
+                        )
                     }
                 }
 
-                // ── About ────────────────────────────────────────────────────
-                item(key = "about_header") { SectionHeader(title = "About") }
-
-                item(key = "about_card") {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                        ),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Default.Info,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Text(
-                                    text = "Splitwiser",
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                )
-                            }
-                            Text(
-                                text = "App version: ${BuildConfig.VERSION_NAME}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                text = "Rust core engine: v${state.engineVersion.ifBlank { "unknown" }}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                text = "Offline-first expense splitting powered by exact minor-unit integer arithmetic and atomic local storage.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                item(key = "send_app") {
+                    ListCard(Modifier.padding(top = 12.dp)) {
+                        SettingsRow(
+                            icon = Icons.Default.Android,
+                            title = "Send the app to a friend",
+                            subtitle = "Shares the install file",
+                            onClick = {
+                                scope.launch {
+                                    container.exportShareHelper.shareApp().onFailure {
+                                        viewModel.notifyMessage("Could not prepare the install file.", isError = true)
+                                    }
+                                }
+                            },
+                        )
                     }
                 }
 
-                item { Spacer(modifier = Modifier.height(24.dp)) }
+                item(key = "about") {
+                    Text(
+                        text = "Splitwiser ${BuildConfig.VERSION_NAME}, engine ${state.engineVersion.ifBlank { "unknown" }}. " +
+                            "Groups you share are saved online. Everything else stays on this phone.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 20.dp),
+                    )
+                }
             }
-
-            if (state.isLoading || state.isBusy) {
-                LoadingOverlay(
-                    message = state.busyMessage ?: "Loading settings…",
-                )
-            }
+            if (state.isLoading || state.isBusy) BusyIndicator(blocking = state.isBusy)
         }
     }
 
@@ -673,8 +506,8 @@ fun AccountSettingsScreen(
         EditProfileDialog(
             user = state.currentUser,
             onDismiss = { showProfileDialog = false },
-            onSave = { name, email, phone, upiId, avatarColor ->
-                viewModel.updateProfile(name, email, phone, upiId, avatarColor)
+            onSave = { form ->
+                viewModel.updateProfile(form.name, form.email, form.phone, form.upiId, form.avatarColor)
                 showProfileDialog = false
             },
         )
@@ -704,9 +537,9 @@ fun AccountSettingsScreen(
 
     if (showSampleDataConfirm) {
         ConfirmDeleteDialog(
-            title = "Load demo data?",
-            message = "This replaces your current local dataset with sample groups, friends, and expenses.",
-            confirmLabel = "Load demo",
+            title = "Load sample data?",
+            message = "Everything on this phone is replaced with example friends, groups and expenses. Save a backup first if you want to keep your own.",
+            confirmLabel = "Replace my data",
             onConfirm = {
                 showSampleDataConfirm = false
                 viewModel.loadSampleData()
@@ -717,8 +550,8 @@ fun AccountSettingsScreen(
 
     pendingRestoreJson?.let { rawJson ->
         ConfirmDeleteDialog(
-            title = "Restore backup?",
-            message = "Importing this JSON backup will replace your current local groups, friends, expenses, settlements, and settings.",
+            title = "Restore this backup?",
+            message = "Everything on this phone is replaced with what is in the backup.",
             confirmLabel = "Restore",
             onConfirm = {
                 pendingRestoreJson = null
@@ -731,8 +564,8 @@ fun AccountSettingsScreen(
     // Double confirmation for Reset All Data
     if (showResetStep1) {
         ConfirmDeleteDialog(
-            title = "Reset all data? (Step 1 of 2)",
-            message = "This will permanently erase every group, friend, expense, settlement, recurring rule, and activity item on this device. Export a JSON backup first if you might need it.",
+            title = "Erase everything?",
+            message = "Every friend, group, expense and payment on this phone is deleted, and it cannot be undone. Save a backup first if you might need it.",
             confirmLabel = "Continue",
             onConfirm = {
                 showResetStep1 = false
@@ -754,147 +587,40 @@ fun AccountSettingsScreen(
 }
 
 @Composable
-private fun SettingsClickRow(
+private fun SettingsRow(
     icon: ImageVector,
     title: String,
-    subtitle: String,
+    subtitle: String? = null,
     onClick: () -> Unit,
-    tint: Color = MaterialTheme.colorScheme.primary,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = tint,
-            modifier = Modifier.size(22.dp),
-        )
-        Spacer(modifier = Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = if (tint == MaterialTheme.colorScheme.error) tint else MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
+    ListRow(
+        title = title,
+        subtitle = subtitle,
+        onClick = onClick,
+        leading = { IconTile(icon) },
+        trailing = { RowChevron() },
+    )
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EditProfileDialog(
     user: User?,
     onDismiss: () -> Unit,
-    onSave: (name: String, email: String, phone: String, upiId: String, avatarColor: String) -> Unit,
+    onSave: (PersonForm) -> Unit,
 ) {
-    var name by remember(user) { mutableStateOf(user?.name.orEmpty()) }
-    var email by remember(user) { mutableStateOf(user?.email.orEmpty()) }
-    var phone by remember(user) { mutableStateOf(user?.phone.orEmpty()) }
-    var upiId by remember(user) { mutableStateOf(user?.upiId.orEmpty()) }
-    var avatarColor by remember(user) { mutableStateOf(user?.avatarColor ?: AvatarPalette.first()) }
-
+    var form by remember(user) { mutableStateOf(PersonForm.from(user)) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Edit profile") },
+        title = { Text("Your profile") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Name") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = email,
-                    onValueChange = { email = it },
-                    label = { Text("Email (optional)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = phone,
-                    onValueChange = { phone = it },
-                    label = { Text("Phone (optional)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = upiId,
-                    onValueChange = { upiId = it },
-                    label = { Text("UPI ID (optional)") },
-                    placeholder = { Text("name@upi") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Text(
-                    text = "Avatar color",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    AvatarPalette.forEach { hex ->
-                        val color = Color(android.graphics.Color.parseColor(hex))
-                        val selected = avatarColor.equals(hex, ignoreCase = true)
-                        Box(
-                            modifier = Modifier
-                                .size(32.dp)
-                                .clip(CircleShape)
-                                .background(color)
-                                .then(
-                                    if (selected) {
-                                        Modifier.border(
-                                            2.dp,
-                                            MaterialTheme.colorScheme.onSurface,
-                                            CircleShape,
-                                        )
-                                    } else {
-                                        Modifier
-                                    },
-                                )
-                                .clickable { avatarColor = hex }
-                                .semantics { contentDescription = "Avatar color $hex" },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (selected) {
-                                Icon(
-                                    imageVector = Icons.Default.Check,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
-                        }
-                    }
-                }
+            Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
+                PersonFields(form = form, onChange = { form = it })
             }
         },
         confirmButton = {
-            Button(
-                onClick = { onSave(name, email, phone, upiId, avatarColor) },
-                enabled = name.isNotBlank(),
-            ) {
-                Text("Save")
-            }
+            Button(onClick = { onSave(form) }, enabled = form.name.isNotBlank()) { Text("Save") }
         },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
 
@@ -922,7 +648,7 @@ private fun CurrencyPickerDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Default currency") },
+        title = { Text("Main currency") },
         text = {
             LazyColumn(
                 modifier = Modifier.height(320.dp),
@@ -1004,11 +730,11 @@ private fun FxRatesEditorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("FX rates (per 1.0 USD)") },
+        title = { Text("Exchange rates") },
         text = {
             Column {
                 Text(
-                    text = "Rates convert multi-currency balances into your display currency. USD is fixed at 1.0.",
+                    text = "How much of each currency equals 1 US dollar. Used only to add up totals across currencies.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1037,7 +763,7 @@ private fun FxRatesEditorDialog(
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                                 modifier = Modifier.width(48.dp),
                             )
-                            OutlinedTextField(
+                            AppTextField(
                                 value = if (isBase) "1.0" else draftValues[code].orEmpty(),
                                 onValueChange = {
                                     if (!isBase) {
@@ -1046,7 +772,6 @@ private fun FxRatesEditorDialog(
                                     }
                                 },
                                 enabled = !isBase,
-                                singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 modifier = Modifier.weight(1f),
                             )
@@ -1085,18 +810,17 @@ private fun ResetConfirmationDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Final confirmation (Step 2 of 2)") },
+        title = { Text("Are you sure?") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Type RESET in all caps to permanently erase all local data.",
+                    text = "Type RESET to erase everything on this phone.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                OutlinedTextField(
+                AppTextField(
                     value = typed,
                     onValueChange = { typed = it },
-                    placeholder = { Text("RESET") },
-                    singleLine = true,
+                    placeholder = "RESET",
                     modifier = Modifier.fillMaxWidth(),
                 )
             }

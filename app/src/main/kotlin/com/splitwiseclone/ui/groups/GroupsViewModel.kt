@@ -14,6 +14,7 @@ import com.splitwiseclone.bridge.SplitMode
 import com.splitwiseclone.bridge.SplitwiseEngine
 import com.splitwiseclone.bridge.UpdateGroupRequest
 import com.splitwiseclone.bridge.User
+import com.splitwiseclone.bridge.findOrAddPerson
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -25,7 +26,7 @@ data class GroupsListUiState(
     val isBusy: Boolean = false,
     val includeArchived: Boolean = false,
     val currentUser: User? = null,
-    val defaultCurrency: String = "USD",
+    val defaultCurrency: String = "INR",
     val balances: BalancesSummary? = null,
     val groups: List<GroupSummary> = emptyList(),
     val friends: List<FriendSummary> = emptyList(),
@@ -85,6 +86,7 @@ class GroupsListViewModel(
         name: String,
         groupType: GroupType,
         memberIds: List<String>,
+        newPeople: List<String>,
         simplifyDebts: Boolean,
         defaultSplitMode: SplitMode,
         defaultCurrency: String,
@@ -101,6 +103,15 @@ class GroupsListViewModel(
             val fullMembers = buildList {
                 if (currentUserId != null) add(currentUserId)
                 addAll(memberIds)
+                newPeople.forEach { person ->
+                    val added = engine.findOrAddPerson(person, _uiState.value.friends.map { it.user }).getOrElse { err ->
+                        _uiState.update {
+                            it.copy(isBusy = false, errorMessage = err.message ?: "Could not add $person.")
+                        }
+                        return@launch
+                    }
+                    add(added.id)
+                }
             }.distinct()
             val result = engine.createGroup(
                 CreateGroupRequest(
@@ -126,31 +137,6 @@ class GroupsListViewModel(
                 onFailure = { err ->
                     _uiState.update {
                         it.copy(isBusy = false, errorMessage = err.message ?: "Failed to create group.")
-                    }
-                },
-            )
-        }
-    }
-
-    fun joinGroupByInvite(inviteCode: String, onJoined: (String) -> Unit) {
-        val code = inviteCode.trim()
-        if (code.isEmpty()) {
-            _uiState.update { it.copy(errorMessage = "Enter a valid invite code.") }
-            return
-        }
-        viewModelScope.launch {
-            _uiState.update { it.copy(isBusy = true, errorMessage = null) }
-            engine.joinGroupByInvite(code).fold(
-                onSuccess = { group ->
-                    _uiState.update {
-                        it.copy(isBusy = false, statusMessage = "Joined \"${group.name}\"")
-                    }
-                    refresh(showLoading = false)
-                    onJoined(group.id)
-                },
-                onFailure = { err ->
-                    _uiState.update {
-                        it.copy(isBusy = false, errorMessage = err.message ?: "Invite code not found.")
                     }
                 },
             )
@@ -235,7 +221,7 @@ class GroupDetailViewModel(
                     _uiState.update {
                         it.copy(
                             isBusy = false,
-                            statusMessage = if (enabled) "Debt simplification enabled" else "Showing raw debts",
+                            statusMessage = if (enabled) "Debts simplified" else "Showing every debt as it was made",
                         )
                     }
                     refresh(showLoading = false)
@@ -329,6 +315,28 @@ class GroupDetailViewModel(
         }
     }
 
+    /** Adds someone who may not be a friend yet. */
+    fun addPerson(name: String, onUpdated: () -> Unit = {}) {
+        val state = _uiState.value
+        if (state.detail?.members.orEmpty().any { it.name.equals(name, ignoreCase = true) }) {
+            _uiState.update {
+                it.copy(errorMessage = "$name is already in this group. Add a surname to tell them apart.")
+            }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+            engine.findOrAddPerson(name, state.allFriends.map { it.user }).fold(
+                onSuccess = { addMember(it.id, onUpdated) },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(isBusy = false, errorMessage = err.message ?: "Could not add $name.")
+                    }
+                },
+            )
+        }
+    }
+
     fun addMember(userId: String, onUpdated: () -> Unit = {}) {
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, errorMessage = null) }
@@ -359,24 +367,6 @@ class GroupDetailViewModel(
                 onFailure = { err ->
                     _uiState.update {
                         it.copy(isBusy = false, errorMessage = err.message ?: "Could not remove member.")
-                    }
-                },
-            )
-        }
-    }
-
-    fun regenerateInviteCode(onUpdated: () -> Unit = {}) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isBusy = true, errorMessage = null) }
-            engine.regenerateInviteCode(groupId).fold(
-                onSuccess = {
-                    _uiState.update { it.copy(isBusy = false, statusMessage = "Invite code regenerated") }
-                    refresh(showLoading = false)
-                    onUpdated()
-                },
-                onFailure = { err ->
-                    _uiState.update {
-                        it.copy(isBusy = false, errorMessage = err.message ?: "Could not regenerate invite code.")
                     }
                 },
             )

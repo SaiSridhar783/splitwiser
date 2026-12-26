@@ -35,7 +35,7 @@ data class InsightsUiState(
     val errorMessage: String? = null,
     val infoMessage: String? = null,
     val selectedGroupId: String? = null,
-    val selectedCurrency: String = "USD",
+    val selectedCurrency: String = "INR",
     val selectedPreset: InsightsDatePreset = InsightsDatePreset.ALL_TIME,
     val startDate: String? = null,
     val endDate: String? = null,
@@ -73,7 +73,7 @@ class InsightsViewModel(
                 ?.group
                 ?.defaultCurrency
                 ?: bootstrap?.settings?.defaultCurrency
-                ?: "USD"
+                ?: "INR"
 
             _uiState.update {
                 it.copy(
