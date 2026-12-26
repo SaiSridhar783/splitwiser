@@ -37,7 +37,8 @@ async function start() {
       if (navigator.onLine) say(`Could not reach your Google account. ${messageOf(error)}`);
     });
   }
-  if ("serviceWorker" in navigator && location.hostname !== "localhost") void keepUpToDate();
+  // Some browsers refuse, for example in private windows. The site then simply needs a connection.
+  if ("serviceWorker" in navigator && location.hostname !== "localhost") keepUpToDate().catch(() => {});
 }
 
 /** The site is kept on the device to work offline, so a new version waits until it is asked for. */
