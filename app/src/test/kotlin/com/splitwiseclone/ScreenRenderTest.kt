@@ -114,10 +114,10 @@ class ScreenRenderTest {
         engine, receiptStorage, exportShareHelper, paymentIntentHelper, appLockManager, reminderScheduler, sync,
     )
 
-    private fun launch(theme: ThemeMode = ThemeMode.LIGHT, sampleData: Boolean = true) {
+    private fun launch(theme: ThemeMode = ThemeMode.LIGHT, sampleData: Boolean = true, invitation: String? = null) {
         if (sampleData) runBlocking { engine.loadSampleData().getOrThrow() }
         compose.setContent {
-            SplitwiseCloneTheme(theme) { Surface { SplitwiseNavHost(container) } }
+            SplitwiseCloneTheme(theme) { Surface { SplitwiseNavHost(container, invitation = invitation) } }
         }
         compose.waitForIdle()
     }
@@ -319,6 +319,26 @@ class ScreenRenderTest {
         letTypingSettle()
         compose.onNodeWithText("Thalassa Sunset Dinner").assertIsDisplayed()
         shoot("light-joined-group")
+    }
+
+    @Test
+    fun anInvitationLinkLeadsStraightToJoining() {
+        val server = PretendServer()
+        val owner = newEngine("owner")
+        val code = runBlocking {
+            owner.loadSampleData().getOrThrow()
+            GroupSync(owner, server.connect(CloudUser("asha", "Asha", null))).share("g_goa", "Asha").getOrThrow()
+        }
+        val account = server.connect(CloudUser("maya", "Maya", null), signedIn = false)
+        container = container.copyWith(GroupSync(engine, account))
+        runBlocking { engine.updateProfile(UpdateProfileRequest(name = "Maya")).getOrThrow() }
+        launch(sampleData = false, invitation = inviteMessage("Goa Beach Trip", code).substringAfter('\n'))
+        account.signIn()
+        letTypingSettle()
+        // Her name is in the group, so all that is left is one button.
+        tapText("Join group")
+        letTypingSettle()
+        compose.onNodeWithText("Thalassa Sunset Dinner").assertIsDisplayed()
     }
 
     @Test

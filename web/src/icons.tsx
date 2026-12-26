@@ -6,7 +6,7 @@ const drawings = icons(
   "celebration", "chat_bubble_outline", "check", "close", "cloud_done", "cloud_off", "cloud_sync", "content_copy", "credit_card", "currency_exchange", "delete",
   "delete_forever", "directions_car", "edit", "error_outline", "expand_less", "expand_more", "favorite", "file_download",
   "file_upload", "filter_list", "flight", "group_add", "groups", "history", "home", "hotel", "image", "insights", "ios_share",
-  "keyboard_arrow_left", "keyboard_arrow_right", "local_gas_station", "local_hospital", "login", "logout", "more_horiz", "more_vert", "movie",
+  "keyboard_arrow_left", "keyboard_arrow_right", "local_gas_station", "local_hospital", "login", "logout", "more_horiz", "more_vert", "movie", "notes",
   "notifications_active", "payments", "people", "person_add", "phone_android", "photo_camera", "photo_library", "pie_chart", "qr_code_2", "receipt_long", "remove", "repeat",
   "restaurant", "restore_from_trash", "school", "science", "search", "search_off", "send", "share", "shield", "shopping_bag",
   "shopping_cart", "subscriptions", "swap_horiz", "sync", "wifi",

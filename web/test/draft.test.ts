@@ -46,9 +46,9 @@ test("items decide the total", () => {
 
 test("what is missing is said in words", () => {
   expect(() => resolve(draft("", { amount: "0" }))).toThrow("above 0");
-  expect(() => resolve(withAsha({ sharing: [], mode: "exact" }))).toThrow("Complete split");
-  expect(() => resolve({ ...withAsha({}), mode: "percent", percent: { [ME]: "half" } })).toThrow("valid split");
-  expect(() => resolve({ ...withAsha({}), severalPaid: true })).toThrow("at least one payer");
+  expect(() => resolve(withAsha({ sharing: [], mode: "exact" }))).toThrow("Say how much each person pays");
+  expect(() => resolve({ ...withAsha({}), mode: "percent", percent: { [ME]: "half" } })).toThrow("not a number");
+  expect(() => resolve({ ...withAsha({}), severalPaid: true })).toThrow("Enter who paid how much");
   expect(() => saveDraft(draft("", { amount: "5", description: " " }))).toThrow("Say what this was for");
 });
 

@@ -328,12 +328,12 @@ export function Field({ label, value, onInput, onPage, quiet, prefix, suffix, le
   );
 }
 
-export function TextArea({ label, value, onInput, onPage }: Pick<FieldProps, "label" | "value" | "onInput" | "onPage">) {
+export function TextArea({ label, value, onInput, onPage, autofocus }: Pick<FieldProps, "label" | "value" | "onInput" | "onPage" | "autofocus">) {
   const id = useId();
   return (
     <div class={onPage ? "field area on-page" : "field area"}>
       <div class="field-main">
-        <textarea id={id} rows={3} value={value} placeholder=" " onInput={(event) => onInput(event.currentTarget.value)} />
+        <textarea id={id} rows={3} autofocus={autofocus} value={value} placeholder=" " onInput={(event) => onInput(event.currentTarget.value)} />
         <label for={id}>{label}</label>
       </div>
     </div>

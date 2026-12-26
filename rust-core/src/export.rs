@@ -427,9 +427,9 @@ pub fn validate_state_integrity(state: &AppState) -> Result<(), CoreError> {
                 )));
             }
         }
-        crate::splits::validate_and_normalize_payers(&rule.payers, rule.total_minor)
+        crate::splits::validate_and_normalize_payers(&rule.payers, rule.total_minor, &rule.currency)
             .map_err(|e| CoreError::Import(format!("recurring rule '{}' invalid payers: {e}", rule.id)))?;
-        let computed = crate::splits::compute_shares(rule.total_minor, &rule.split_input)
+        let computed = crate::splits::compute_shares(rule.total_minor, &rule.split_input, &rule.currency)
             .map_err(|e| CoreError::Import(format!("recurring rule '{}' invalid split: {e}", rule.id)))?;
         for s in &computed.shares {
             if !user_ids.contains(&s.user_id) {

@@ -10,7 +10,7 @@ fn equal_split_conserves_exact_pennies_deterministically() {
     let input = SplitInput::Equal {
         participant_ids: vec!["u_c".into(), "u_a".into(), "u_b".into()],
     };
-    let out = compute_shares(1000, &input).expect("equal split should succeed");
+    let out = compute_shares(1000, &input, "INR").expect("equal split should succeed");
     assert_eq!(out.split_mode, SplitMode::Equal);
     let sum: i64 = out.shares.iter().map(|s| s.owed_minor).sum();
     assert_eq!(sum, 1000);
@@ -37,7 +37,7 @@ fn exact_split_validates_sum_and_rejects_mismatch() {
             },
         ],
     };
-    let out = compute_shares(1000, &ok).expect("exact split should match");
+    let out = compute_shares(1000, &ok, "INR").expect("exact split should match");
     assert_eq!(out.shares.iter().map(|s| s.owed_minor).sum::<i64>(), 1000);
 
     let bad = SplitInput::Exact {
@@ -52,7 +52,7 @@ fn exact_split_validates_sum_and_rejects_mismatch() {
             },
         ],
     };
-    assert!(compute_shares(1000, &bad).is_err());
+    assert!(compute_shares(1000, &bad, "INR").is_err());
 }
 
 #[test]
@@ -73,7 +73,7 @@ fn percent_split_handles_thirds_and_rejects_non_100() {
             },
         ],
     };
-    let out = compute_shares(10_000, &thirds).expect("percent split should succeed");
+    let out = compute_shares(10_000, &thirds, "INR").expect("percent split should succeed");
     let sum: i64 = out.shares.iter().map(|s| s.owed_minor).sum();
     assert_eq!(sum, 10_000);
 
@@ -89,7 +89,7 @@ fn percent_split_handles_thirds_and_rejects_non_100() {
             },
         ],
     };
-    assert!(compute_shares(1000, &invalid).is_err());
+    assert!(compute_shares(1000, &invalid, "INR").is_err());
 }
 
 #[test]
@@ -110,7 +110,7 @@ fn shares_split_proportional_with_zero_weight_safe() {
             },
         ],
     };
-    let out = compute_shares(100, &input).expect("shares split should succeed");
+    let out = compute_shares(100, &input, "INR").expect("shares split should succeed");
     assert_eq!(out.shares.iter().map(|s| s.owed_minor).sum::<i64>(), 100);
     assert_eq!(out.shares[0].owed_minor, 67);
     assert_eq!(out.shares[1].owed_minor, 33);
@@ -136,7 +136,7 @@ fn adjustment_split_handles_signed_deltas_and_guards_negative_share() {
         ],
     };
     // remaining = 1000 - 300 = 700 -> base = [234, 233, 233] -> [734, 33, 233]
-    let out = compute_shares(1000, &input).expect("adjustment split should succeed");
+    let out = compute_shares(1000, &input, "INR").expect("adjustment split should succeed");
     assert_eq!(out.shares.iter().map(|s| s.owed_minor).sum::<i64>(), 1000);
     assert_eq!(out.shares[0].owed_minor, 734);
     assert_eq!(out.shares[1].owed_minor, 33);
@@ -155,7 +155,7 @@ fn adjustment_split_handles_signed_deltas_and_guards_negative_share() {
         ],
     };
     // remaining = 1000 - (-500) = 1500 -> base 750 each -> u_a = 250 (>= 0), valid
-    assert!(compute_shares(1000, &too_negative).is_ok());
+    assert!(compute_shares(1000, &too_negative, "INR").is_ok());
 
     let really_negative = SplitInput::Adjustment {
         items: vec![
@@ -170,7 +170,7 @@ fn adjustment_split_handles_signed_deltas_and_guards_negative_share() {
         ],
     };
     // remaining = 1100 -> base 550 each -> u_a = -50 (< 0), rejected!
-    assert!(compute_shares(1000, &really_negative).is_err());
+    assert!(compute_shares(1000, &really_negative, "INR").is_err());
 }
 
 #[test]
@@ -185,7 +185,7 @@ fn multi_payer_validation_exact_sum() {
             paid_minor: 550,
         },
     ];
-    let norm = validate_and_normalize_payers(&ok, 1000).expect("valid multi-payer");
+    let norm = validate_and_normalize_payers(&ok, 1000, "INR").expect("valid multi-payer");
     assert_eq!(norm.len(), 2);
     assert_eq!(norm.iter().map(|p| p.paid_minor).sum::<i64>(), 1000);
 
@@ -199,7 +199,7 @@ fn multi_payer_validation_exact_sum() {
             paid_minor: 550,
         },
     ];
-    assert!(validate_and_normalize_payers(&bad, 1000).is_err());
+    assert!(validate_and_normalize_payers(&bad, 1000, "INR").is_err());
 }
 
 #[test]
@@ -301,4 +301,31 @@ fn itemized_full_discount_matching_gross_rejected_and_large_valid_discount_non_n
         1
     );
     assert!(breakdown.per_user.iter().all(|u| u.total_minor >= 0));
+}
+
+/// People see these while they are still typing, so they say what is left to do and never use the
+/// engine's own words.
+#[test]
+fn a_split_that_does_not_add_up_says_by_how_much() {
+    let says = |json: serde_json::Value| {
+        let input: SplitInput = serde_json::from_value(json).expect("valid input");
+        compute_shares(100_000, &input, "INR").err().expect("does not add up").to_string()
+    };
+    let exact = |minor: i64| says(serde_json::json!({ "mode": "exact", "items": [{ "user_id": "a", "amount_minor": minor }] }));
+    assert_eq!(exact(95_000), "₹50.00 left to split");
+    assert_eq!(exact(102_000), "₹20.00 too much");
+    let percent = |bp: &[i64]| {
+        let items: Vec<_> = bp.iter().enumerate().map(|(i, bp)| serde_json::json!({ "user_id": i.to_string(), "percent_bp": bp })).collect();
+        says(serde_json::json!({ "mode": "percent", "items": items }))
+    };
+    assert_eq!(percent(&[9_000]), "10% left to split");
+    assert_eq!(percent(&[3_333, 3_333, 3_333]), "0.01% left to split");
+    assert_eq!(percent(&[6_000, 4_550]), "5.5% too much");
+    assert_eq!(
+        says(serde_json::json!({ "mode": "adjustment", "items": [{ "user_id": "a", "adjustment_minor": 150_000 }] })),
+        "The adjustments are ₹500.00 more than the total",
+    );
+    let paid = [ExpensePayer { user_id: "a".to_string(), paid_minor: 40_000 }];
+    let unpaid = validate_and_normalize_payers(&paid, 100_000, "INR").expect_err("not all paid").to_string();
+    assert_eq!(unpaid, "₹600.00 still to be paid by someone");
 }

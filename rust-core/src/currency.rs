@@ -155,7 +155,7 @@ pub fn validate_fx_rate(currency: &str, rate_per_usd: f64) -> Result<String, Cor
     let info = validate_supported_currency(currency)?;
     if !rate_per_usd.is_finite() || rate_per_usd <= 0.0 || rate_per_usd > 1_000_000_000.0 {
         return Err(CoreError::InvalidInput(format!(
-            "FX rate for {} must be finite and > 0",
+            "Enter a rate above 0 for {}",
             info.code
         )));
     }

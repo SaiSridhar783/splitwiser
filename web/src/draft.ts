@@ -207,11 +207,9 @@ function readPayers(draft: Draft, total: number): Payer[] {
   const payers = draft.people
     .map((user_id) => ({ user_id, paid_minor: parseAmount(draft.paid[user_id] ?? "", draft.currency) ?? 0 }))
     .filter((payer) => payer.paid_minor > 0);
-  if (payers.length === 0) throw new Error("Enter at least one payer amount.");
+  if (payers.length === 0) throw new Error("Enter who paid how much.");
   return payers;
 }
-
-const INCOMPLETE = "Complete split inputs for at least one participant.";
 
 function readSplit(draft: Draft): SplitInput {
   const { people, currency } = draft;
@@ -221,10 +219,10 @@ function readSplit(draft: Draft): SplitInput {
       const text = texts[user_id]?.trim();
       if (!text) return [];
       const value = parse(text);
-      if (value === null) throw new Error("Please complete valid split details.");
+      if (value === null) throw new Error("One of these is not a number.");
       return value === 0 ? [] : [{ user_id, value }];
     });
-    if (entries.length === 0) throw new Error(INCOMPLETE);
+    if (entries.length === 0) throw new Error("Say how much each person pays.");
     return entries;
   };
   const amount = (text: string) => parseAmount(text, currency);
@@ -241,13 +239,13 @@ function readSplit(draft: Draft): SplitInput {
         items: people.map((user_id) => {
           const text = draft.adjustments[user_id]?.trim();
           const adjustment_minor = text ? amount(text) : 0;
-          if (adjustment_minor === null) throw new Error("Please complete valid split details.");
+          if (adjustment_minor === null) throw new Error("One of these is not a number.");
           return { user_id, adjustment_minor };
         }),
       };
     default: {
       const participant_ids = people.filter((person) => draft.sharing.includes(person));
-      if (participant_ids.length === 0) throw new Error(INCOMPLETE);
+      if (participant_ids.length === 0) throw new Error("Choose at least one person.");
       return { mode: "equal", participant_ids };
     }
   }
@@ -262,7 +260,7 @@ function readReceipt(draft: Draft): Receipt {
     if (!line.name.trim() || amount_minor <= 0 || assigned_user_ids.length === 0) return [];
     return [{ name: line.name.trim(), amount_minor, quantity: Math.max(1, wholeNumber(line.quantity.trim()) ?? 1), assigned_user_ids }];
   });
-  if (items.length === 0) throw new Error("Add at least one line item with an amount and assigned member.");
+  if (items.length === 0) throw new Error("Add an item with a name, an amount and who had it.");
   const extra = (text: string, name: string) => {
     if (!text.trim()) return 0;
     const minor = parseAmount(text, draft.currency);

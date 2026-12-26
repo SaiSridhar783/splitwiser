@@ -1,3 +1,4 @@
+use crate::currency::format_minor_amount;
 use crate::itemized::compute_itemized_breakdown;
 use crate::models::{
     CoreError, ExpensePayer, ExpenseShare, ItemizedBreakdown, ItemizedReceiptInput, SplitInput,
@@ -10,15 +11,14 @@ pub const BASIS_POINTS_TOTAL: i128 = 10_000;
 pub fn validate_and_normalize_payers(
     payers: &[ExpensePayer],
     total_minor: i64,
+    currency: &str,
 ) -> Result<Vec<ExpensePayer>, CoreError> {
     if total_minor <= 0 {
-        return Err(CoreError::InvalidInput(
-            "expense total_minor must be > 0".to_string(),
-        ));
+        return Err(CoreError::InvalidInput("Enter an amount above 0".to_string()));
     }
     if payers.is_empty() {
         return Err(CoreError::InvalidSplit(
-            "at least one payer is required".to_string(),
+            "Choose who paid".to_string(),
         ));
     }
 
@@ -39,9 +39,7 @@ pub fn validate_and_normalize_payers(
             )));
         }
         if payer.paid_minor < 0 {
-            return Err(CoreError::InvalidSplit(format!(
-                "payer '{uid}' paid_minor cannot be negative"
-            )));
+            return Err(CoreError::InvalidSplit("Amounts cannot be below 0".to_string()));
         }
         sum += payer.paid_minor as i128;
         if payer.paid_minor > 0 {
@@ -53,13 +51,11 @@ pub fn validate_and_normalize_payers(
     }
 
     if sum != total_minor as i128 {
-        return Err(CoreError::InvalidSplit(format!(
-            "payers sum ({sum}) does not equal total_minor ({total_minor})"
-        )));
+        return Err(gap(sum as i128, total_minor, currency, "still to be paid by someone"));
     }
     if normalized.is_empty() {
         return Err(CoreError::InvalidSplit(
-            "at least one payer must pay a positive amount".to_string(),
+            "Choose who paid".to_string(),
         ));
     }
 
@@ -122,7 +118,7 @@ pub fn distribute_proportional(
     }
     if weighted.is_empty() {
         return Err(CoreError::InvalidSplit(
-            "at least one participant is required".to_string(),
+            "Choose at least one person".to_string(),
         ));
     }
 
@@ -143,9 +139,7 @@ pub fn distribute_proportional(
             )));
         }
         if *w < 0 {
-            return Err(CoreError::InvalidSplit(format!(
-                "weight for '{uid}' cannot be negative"
-            )));
+            return Err(CoreError::InvalidSplit("Amounts cannot be below 0".to_string()));
         }
         total_weight += *w as i128;
         entries.push((uid.to_string(), *w));
@@ -153,7 +147,7 @@ pub fn distribute_proportional(
 
     if total_weight <= 0 {
         return Err(CoreError::InvalidSplit(
-            "total weight must be greater than zero".to_string(),
+            "Give at least one person a share".to_string(),
         ));
     }
 
@@ -206,11 +200,10 @@ pub struct ComputedSplit {
 pub fn compute_shares(
     total_minor: i64,
     split_input: &SplitInput,
+    currency: &str,
 ) -> Result<ComputedSplit, CoreError> {
     if total_minor <= 0 {
-        return Err(CoreError::InvalidInput(
-            "expense total_minor must be > 0".to_string(),
-        ));
+        return Err(CoreError::InvalidInput("Enter an amount above 0".to_string()));
     }
 
     match split_input {
@@ -236,7 +229,7 @@ pub fn compute_shares(
         SplitInput::Exact { items } => {
             if items.is_empty() {
                 return Err(CoreError::InvalidSplit(
-                    "exact split requires at least one participant".to_string(),
+                    "Choose at least one person".to_string(),
                 ));
             }
             let mut seen = BTreeSet::new();
@@ -255,9 +248,7 @@ pub fn compute_shares(
                     )));
                 }
                 if item.amount_minor < 0 {
-                    return Err(CoreError::InvalidSplit(format!(
-                        "exact share for '{uid}' cannot be negative"
-                    )));
+                    return Err(CoreError::InvalidSplit("Amounts cannot be below 0".to_string()));
                 }
                 sum += item.amount_minor as i128;
                 shares.push(ExpenseShare {
@@ -269,9 +260,7 @@ pub fn compute_shares(
                 });
             }
             if sum != total_minor as i128 {
-                return Err(CoreError::InvalidSplit(format!(
-                    "exact shares sum ({sum}) does not equal total_minor ({total_minor})"
-                )));
+                return Err(gap(sum, total_minor, currency, "left to split"));
             }
             shares.sort_by(|a, b| a.user_id.cmp(&b.user_id));
             Ok(ComputedSplit {
@@ -284,7 +273,7 @@ pub fn compute_shares(
         SplitInput::Percent { items } => {
             if items.is_empty() {
                 return Err(CoreError::InvalidSplit(
-                    "percent split requires at least one participant".to_string(),
+                    "Choose at least one person".to_string(),
                 ));
             }
             let mut seen = BTreeSet::new();
@@ -303,17 +292,15 @@ pub fn compute_shares(
                     )));
                 }
                 if item.percent_bp < 0 || item.percent_bp as i128 > BASIS_POINTS_TOTAL {
-                    return Err(CoreError::InvalidSplit(format!(
-                        "percent_bp for '{uid}' must be between 0 and 10000"
-                    )));
+                    return Err(CoreError::InvalidSplit("Each percentage must be between 0 and 100".to_string()));
                 }
                 bp_sum += item.percent_bp as i128;
                 weighted.push((uid.to_string(), item.percent_bp));
             }
             if bp_sum != BASIS_POINTS_TOTAL {
-                return Err(CoreError::InvalidSplit(format!(
-                    "percent split basis points sum ({bp_sum}) must equal 10000 (100.00%)"
-                )));
+                let gap = (BASIS_POINTS_TOTAL - bp_sum).abs() as f64 / 100.0;
+                let which = if bp_sum < BASIS_POINTS_TOTAL { "left to split" } else { "too much" };
+                return Err(CoreError::InvalidSplit(format!("{gap}% {which}")));
             }
             weighted.sort_by(|a, b| a.0.cmp(&b.0));
             let dist = distribute_proportional(total_minor, &weighted)?;
@@ -338,7 +325,7 @@ pub fn compute_shares(
         SplitInput::Shares { items } => {
             if items.is_empty() {
                 return Err(CoreError::InvalidSplit(
-                    "shares split requires at least one participant".to_string(),
+                    "Choose at least one person".to_string(),
                 ));
             }
             let mut seen = BTreeSet::new();
@@ -356,9 +343,7 @@ pub fn compute_shares(
                     )));
                 }
                 if item.weight < 0 {
-                    return Err(CoreError::InvalidSplit(format!(
-                        "share weight for '{uid}' cannot be negative"
-                    )));
+                    return Err(CoreError::InvalidSplit("Amounts cannot be below 0".to_string()));
                 }
                 weighted.push((uid.to_string(), item.weight));
             }
@@ -385,7 +370,7 @@ pub fn compute_shares(
         SplitInput::Adjustment { items } => {
             if items.is_empty() {
                 return Err(CoreError::InvalidSplit(
-                    "adjustment split requires at least one participant".to_string(),
+                    "Choose at least one person".to_string(),
                 ));
             }
             let mut seen = BTreeSet::new();
@@ -409,7 +394,8 @@ pub fn compute_shares(
             let remaining_i128 = (total_minor as i128) - adj_sum;
             if remaining_i128 < 0 {
                 return Err(CoreError::InvalidSplit(format!(
-                    "sum of adjustments ({adj_sum}) exceeds total_minor ({total_minor})"
+                    "The adjustments are {} more than the total",
+                    format_minor_amount(clamp(-remaining_i128), currency)
                 )));
             }
             if remaining_i128 > i64::MAX as i128 {
@@ -428,9 +414,9 @@ pub fn compute_shares(
             {
                 let owed_i128 = (base_minor as i128) + (adj_minor as i128);
                 if owed_i128 < 0 {
-                    return Err(CoreError::InvalidSplit(format!(
-                        "adjustment for '{uid}' yields a negative share ({owed_i128})"
-                    )));
+                    return Err(CoreError::InvalidSplit(
+                        "One of the adjustments leaves someone with less than nothing to pay".to_string(),
+                    ));
                 }
                 if owed_i128 > i64::MAX as i128 {
                     return Err(CoreError::InvalidSplit(format!(
@@ -494,7 +480,7 @@ pub fn ensure_unique_non_empty_ids(
 ) -> Result<Vec<String>, CoreError> {
     if ids.is_empty() {
         return Err(CoreError::InvalidSplit(format!(
-            "at least one {label} is required"
+            "Choose at least one {label}"
         )));
     }
     let mut seen = BTreeSet::new();
@@ -524,4 +510,15 @@ fn verify_sum(rows: &[(String, i64)], expected: i64) -> Result<(), CoreError> {
         )));
     }
     Ok(())
+}
+
+/// "₹50.00 left to split", or how much too much it is.
+fn gap(sum: i128, total_minor: i64, currency: &str, left: &str) -> CoreError {
+    let missing = total_minor as i128 - sum;
+    let amount = format_minor_amount(clamp(missing.abs()), currency);
+    CoreError::InvalidSplit(if missing > 0 { format!("{amount} {left}") } else { format!("{amount} too much") })
+}
+
+fn clamp(minor: i128) -> i64 {
+    minor.min(i64::MAX as i128) as i64
 }

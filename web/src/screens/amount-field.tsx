@@ -1,10 +1,10 @@
-import { useState } from "preact/hooks";
+import { useRef, useState } from "preact/hooks";
 import { symbolOf } from "../format.ts";
 import type { CurrencyInfo } from "../types.ts";
 import { Chip, CurrencyChips } from "../ui.tsx";
 
 /** Large amount with its currency beside it; tapping the currency opens the list underneath. */
-export function AmountField({ amount, onAmount, currency, onCurrency, currencies, readOnly, caption }: {
+export function AmountField({ amount, onAmount, currency, onCurrency, currencies, readOnly, caption, autofocus }: {
   amount: string;
   onAmount: (amount: string) => void;
   currency: string;
@@ -12,8 +12,10 @@ export function AmountField({ amount, onAmount, currency, onCurrency, currencies
   currencies: CurrencyInfo[];
   readOnly?: boolean;
   caption?: string;
+  autofocus?: boolean;
 }) {
   const [choosing, setChoosing] = useState(false);
+  const focused = useRef(false);
   return (
     <div class="amount-field">
       {/* Long amounts step down a size instead of running off the screen. */}
@@ -23,6 +25,7 @@ export function AmountField({ amount, onAmount, currency, onCurrency, currencies
           {symbolOf(currency).trim()}
           <input
             inputMode="decimal" aria-label="Amount" placeholder="0" autocomplete="off" value={amount} readOnly={readOnly}
+            ref={(input) => { if (input && autofocus && !focused.current) { focused.current = true; input.focus(); } }}
             style={{ "--chars": `${Math.max(1, amount.length) + 0.3}ch` }}
             onInput={(event) => onAmount(event.currentTarget.value)}
           />

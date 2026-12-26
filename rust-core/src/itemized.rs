@@ -16,24 +16,16 @@ pub fn compute_itemized_breakdown(
     receipt: &ItemizedReceiptInput,
 ) -> Result<ItemizedBreakdown, CoreError> {
     if receipt.items.is_empty() {
-        return Err(CoreError::InvalidSplit(
-            "itemized receipt must contain at least one line item".to_string(),
-        ));
+        return Err(CoreError::InvalidSplit("Add at least one item".to_string()));
     }
     if receipt.tax_minor < 0 {
-        return Err(CoreError::InvalidSplit(
-            "tax_minor cannot be negative".to_string(),
-        ));
+        return Err(CoreError::InvalidSplit("Tax cannot be below 0".to_string()));
     }
     if receipt.tip_minor < 0 {
-        return Err(CoreError::InvalidSplit(
-            "tip_minor cannot be negative".to_string(),
-        ));
+        return Err(CoreError::InvalidSplit("Tip cannot be below 0".to_string()));
     }
     if receipt.discount_minor < 0 {
-        return Err(CoreError::InvalidSplit(
-            "discount_minor cannot be negative".to_string(),
-        ));
+        return Err(CoreError::InvalidSplit("Discount cannot be below 0".to_string()));
     }
 
     let mut subtotal_i128: i128 = 0;
@@ -41,22 +33,13 @@ pub fn compute_itemized_breakdown(
 
     for (idx, item) in receipt.items.iter().enumerate() {
         if item.name.trim().is_empty() {
-            return Err(CoreError::InvalidSplit(format!(
-                "line item #{} name cannot be blank",
-                idx + 1
-            )));
+            return Err(CoreError::InvalidSplit(format!("Item {} needs a name", idx + 1)));
         }
         if item.quantity <= 0 {
-            return Err(CoreError::InvalidSplit(format!(
-                "line item '{}' quantity must be >= 1",
-                item.name
-            )));
+            return Err(CoreError::InvalidSplit(format!("{} needs a quantity of 1 or more", item.name)));
         }
         if item.amount_minor < 0 {
-            return Err(CoreError::InvalidSplit(format!(
-                "line item '{}' amount_minor cannot be negative",
-                item.name
-            )));
+            return Err(CoreError::InvalidSplit(format!("{} cannot cost less than 0", item.name)));
         }
         subtotal_i128 += item.amount_minor as i128;
         if subtotal_i128 > i64::MAX as i128 {
@@ -76,9 +59,7 @@ pub fn compute_itemized_breakdown(
 
     let subtotal_minor = subtotal_i128 as i64;
     if subtotal_minor <= 0 {
-        return Err(CoreError::InvalidSplit(
-            "itemized subtotal must be > 0".to_string(),
-        ));
+        return Err(CoreError::InvalidSplit("The items add up to nothing".to_string()));
     }
 
     let gross_i128 = subtotal_i128 + receipt.tax_minor as i128 + receipt.tip_minor as i128;
@@ -90,16 +71,11 @@ pub fn compute_itemized_breakdown(
     let gross_minor = gross_i128 as i64;
 
     if receipt.discount_minor as i128 > gross_i128 {
-        return Err(CoreError::InvalidSplit(format!(
-            "discount_minor ({}) cannot exceed subtotal + tax + tip ({gross_minor})",
-            receipt.discount_minor
-        )));
+        return Err(CoreError::InvalidSplit("The discount is bigger than the bill".to_string()));
     }
     let net_total_minor = gross_minor - receipt.discount_minor;
     if net_total_minor <= 0 {
-        return Err(CoreError::InvalidSplit(
-            "itemized net total after discount must be > 0".to_string(),
-        ));
+        return Err(CoreError::InvalidSplit("Nothing is left to pay after the discount".to_string()));
     }
 
     let subtotal_weights: Vec<(String, i64)> = item_totals_by_user

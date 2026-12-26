@@ -2,21 +2,24 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { type Draft, type Line, newLine, resolve, type Resolved, saveDraft, startDraft, toggle, togglePerson, chooseGroup } from "../draft.ts";
 import { run, useQuery } from "../engine.ts";
-import { addMonths, firstName, friendlyDate, money, nameOf, plainAmount, symbolOf, today, type People } from "../format.ts";
-import { allCategories, categories, Icon } from "../icons.tsx";
-import { back, goInstead } from "../router.ts";
+import { addDays, addMonths, firstName, friendlyDate, money, nameOf, type People, plainAmount, symbolOf, today } from "../format.ts";
+import { allCategories, categories, groupTypes, Icon } from "../icons.tsx";
+import { back, go } from "../router.ts";
 import { deleteReceipt, saveReceipt, useReceipt } from "../receipts.ts";
 import type { Bootstrap, Category, Frequency, SplitMode, User } from "../types.ts";
 import {
   AddPerson, Avatar, Button, Card, Chip, Chips, Choices, DateField, ErrorBanner, Field, IconButton, messageOf, Notice, Page,
-  personColor, SplitBar, TextArea, useAttempt,
+  personColor, say, SplitBar, TextArea, useAttempt,
 } from "../ui.tsx";
 import { AmountField } from "./amount-field.tsx";
 import { ME, usePeople } from "./expense-row.tsx";
 import { findOrAddPerson, splitModes } from "./groups.tsx";
 import { frequencies } from "./plan-rows.tsx";
 
-type SectionName = "with" | "payer" | "split" | "category" | "repeats" | "notes" | "receipt";
+type Extra = "repeats" | "notes" | "receipt";
+
+/** From this many friends on, their chips scroll sideways instead of filling the page. */
+const SCROLL_FROM = 7;
 
 export function ExpenseForm({ expenseId, query }: { expenseId: string | null; query: URLSearchParams }) {
   const boot = useQuery<Bootstrap>("get_bootstrap");
@@ -25,8 +28,9 @@ export function ExpenseForm({ expenseId, query }: { expenseId: string | null; qu
     () => (draft.group ? run<{ members: User[] }>("get_group_detail", { id: draft.group }).members : []), [draft.group],
   );
   const people = usePeople(members);
-  const plainStart = !expenseId && !["group", "friend", "quick", "again"].some((key) => query.has(key));
-  const [open, setOpen] = useState<SectionName | null>(plainStart ? "with" : null);
+  const [shown, setShown] = useState<Extra[]>(() => [
+    ...(draft.repeats ? ["repeats" as const] : []), ...(draft.notes ? ["notes" as const] : []),
+  ]);
   const { error, busy, attempt, dismiss } = useAttempt();
 
   // Photos added while this form is open, so that the ones not kept can be thrown away.
@@ -66,11 +70,20 @@ export function ExpenseForm({ expenseId, query }: { expenseId: string | null; qu
       saved.current = draft.repeats ? null : draft.receipt;
       const old = originalReceipt.current;
       if (draft.id && old && old !== draft.receipt) void deleteReceipt(old);
-      if (draft.id || !id) back();
-      else goInstead(`/expense/${id}`);
+      const name = draft.description.trim();
+      if (draft.id) say("Changes saved");
+      else if (id) say(`${name} added`, { label: "View", run: () => go(`/expense/${id}`) });
+      else say(`${name} will repeat ${frequencies[draft.repeats!].toLowerCase()}`);
+      back();
     });
 
-  const section = (name: SectionName) => ({ open: open === name, onToggle: () => setOpen(open === name ? null : name) });
+  const pickReceipt = (file: File) =>
+    attempt(async () => {
+      const receipt = await saveReceipt(file);
+      added.current.push(receipt);
+      change({ receipt });
+    });
+  const show = (extra: Extra) => setShown([...shown, extra]);
   const byItem = draft.mode === "itemized";
   const total = typeof preview === "object" && preview ? preview.total : 0;
 
@@ -89,6 +102,7 @@ export function ExpenseForm({ expenseId, query }: { expenseId: string | null; qu
         amount={byItem ? (total ? plainAmount(total, draft.currency) : "") : draft.amount} readOnly={byItem}
         onAmount={(amount) => change({ amount })} currency={draft.currency} onCurrency={(currency) => change({ currency })}
         currencies={boot.currencies} caption={byItem ? "Adds up from the items below" : undefined}
+        autofocus={!expenseId && !draft.amount}
       />
       <div class="stack">
         <Field
@@ -96,249 +110,177 @@ export function ExpenseForm({ expenseId, query }: { expenseId: string | null; qu
           leading={categories[draft.category].icon} autocapitalize="sentences"
         />
         <Card>
-          <FormRow label="With" value={withSummary(draft, people, boot)} {...section("with")}>
-            <WithEditor draft={draft} boot={boot} onChange={setDraft} attempt={attempt} />
-          </FormRow>
-          <FormRow label="Paid by" value={payerSummary(draft, people)} {...section("payer")}>
-            <PayerEditor draft={draft} people={people} onChange={change} />
-          </FormRow>
-          <FormRow label="Split" value={splitSummary(draft)} {...section("split")}>
-            <SplitEditor draft={draft} people={people} onChange={change} />
-          </FormRow>
-          <Preview preview={preview} currency={draft.currency} people={people} />
+          <div class="form">
+            <With draft={draft} boot={boot} onChange={setDraft} attempt={attempt} />
+            {draft.people.length > 1 && (
+              <>
+                <PaidBy draft={draft} people={people} onChange={change} />
+                <Split draft={draft} people={people} onChange={change} preview={preview} />
+              </>
+            )}
+          </div>
         </Card>
         <Card>
-          <label class="form-row">
-            <span class="muted">{draft.repeats ? "First due" : "Date"}</span>
-            <b>{friendlyDate(draft.date)}</b>
-            <span class="faint"><Icon name="expand_more" size={20} /></span>
-            <input
-              type="date" class="over" value={draft.date} onClick={(event) => event.currentTarget.showPicker?.()}
-              onChange={(event) => change({ date: event.currentTarget.value || today() })}
-            />
-          </label>
-          <FormRow label="Category" value={categories[draft.category].label} {...section("category")}>
-            <Choices
-              options={allCategories.map((value) => ({ value, ...categories[value] }))} selected={draft.category}
-              onSelect={(category) => {
-                change({ category, categoryChosen: true });
-                setOpen(null);
-              }}
-            />
-          </FormRow>
-          {!draft.id && (
-            <FormRow label="Repeats" value={repeatSummary(draft)} {...section("repeats")}>
-              <RepeatEditor draft={draft} onChange={change} />
-            </FormRow>
-          )}
-          <FormRow label="Notes" value={draft.notes.trim() || "None"} {...section("notes")}>
-            <TextArea label="Anything worth remembering" value={draft.notes} onInput={(notes) => change({ notes })} />
-          </FormRow>
-          {!draft.repeats && (
-            <FormRow label="Receipt" value={draft.receipt ? "Photo added" : "None"} {...section("receipt")}>
-              <ReceiptEditor
-                receipt={draft.receipt} onRemove={() => change({ receipt: null })}
-                onPick={(file) => attempt(async () => {
-                  const receipt = await saveReceipt(file);
-                  added.current.push(receipt);
-                  change({ receipt });
-                })}
-              />
-            </FormRow>
-          )}
+          <div class="form">
+            <Part label={draft.repeats ? "First due" : "Date"}>
+              <DateChips day={draft.date} onPick={(date) => change({ date })} />
+            </Part>
+            <Part label="Category">
+              <CategoryChips selected={draft.category} onSelect={(category) => change({ category, categoryChosen: true })} />
+            </Part>
+            {shown.includes("repeats") && !draft.id && (
+              <Part label="Repeats"><RepeatEditor draft={draft} onChange={change} /></Part>
+            )}
+            {shown.includes("notes") && (
+              <TextArea label="Anything worth remembering" value={draft.notes} onInput={(notes) => change({ notes })} autofocus={!draft.notes} />
+            )}
+            {draft.receipt && !draft.repeats && (
+              <ReceiptPhoto receipt={draft.receipt} onRemove={() => change({ receipt: null })} />
+            )}
+            <Chips>
+              {!shown.includes("repeats") && !draft.id && (
+                <Chip icon="repeat" onClick={() => { show("repeats"); change({ repeats: "monthly" }); }}>Repeat</Chip>
+              )}
+              {!shown.includes("notes") && <Chip icon="notes" onClick={() => show("notes")}>Note</Chip>}
+              {!draft.receipt && !draft.repeats && <ReceiptChip onPick={pickReceipt} />}
+            </Chips>
+          </div>
         </Card>
       </div>
     </Page>
   );
 }
 
-// One-line answers
-
 const short = (id: string, people: People) => firstName(nameOf(id, ME, people));
 
-function withSummary(draft: Draft, people: People, boot: Bootstrap): string {
-  if (draft.group) return boot.groups.find(({ group }) => group.id === draft.group)?.group.name ?? "Group";
-  const names = draft.people.filter((id) => id !== ME).map((id) => short(id, people));
-  if (names.length === 0) return "Just you";
-  return names.length <= 2 ? names.join(" and ") : `${names[0]} and ${names.length - 1} others`;
-}
+const Part = ({ label, children }: { label: string; children: ComponentChildren }) => (
+  <div class="part"><h3>{label}</h3>{children}</div>
+);
 
-function payerSummary(draft: Draft, people: People): string {
-  if (!draft.severalPaid) return short(draft.payer, people);
-  const count = Object.values(draft.paid).filter((text) => text.trim()).length;
-  return count === 1 ? "1 person" : `${count} people`;
-}
-
-function splitSummary(draft: Draft): string {
-  const everyone = draft.people.every((person) => draft.sharing.includes(person));
-  return draft.mode === "equal" && !everyone
-    ? `Equally, ${draft.sharing.length} of ${draft.people.length}`
-    : splitModes[draft.mode];
-}
-
-function repeatSummary(draft: Draft): string {
-  if (!draft.repeats) return "Never";
-  return draft.until ? `${frequencies[draft.repeats]} until ${friendlyDate(draft.until)}` : frequencies[draft.repeats];
-}
-
-// Editors
-
-/** Label, current answer, and the editor underneath when open. */
-function FormRow({ label, value, open, onToggle, children }: {
-  label: string;
-  value: string;
-  open: boolean;
-  onToggle: () => void;
-  children: ComponentChildren;
-}) {
-  return (
-    <div class="form-section">
-      <button type="button" class="form-row" aria-expanded={open} onClick={onToggle}>
-        <span class="muted">{label}</span>
-        <b>{value}</b>
-        <span class="faint"><Icon name={open ? "expand_less" : "expand_more"} size={20} /></span>
-      </button>
-      {open && <div class="form-editor">{children}</div>}
-    </div>
-  );
-}
-
-function WithEditor({ draft, boot, onChange, attempt }: {
+/** Everyone you could split with, one tap each. */
+function With({ draft, boot, onChange, attempt }: {
   draft: Draft;
   boot: Bootstrap;
   onChange: (update: (draft: Draft) => Draft) => void;
   attempt: (action: () => unknown) => void;
 }) {
-  const groups = boot.groups.map(({ group }) => group).filter((group) => !group.is_archived || group.id === draft.group);
-  const friends = boot.friends.map((friend) => friend.user);
+  // What the form was opened with comes first; after that the order stays put.
+  const [first] = useState([draft.group, ...draft.people]);
+  const leading = (id: string) => (first.includes(id) ? 0 : 1);
+  const groups = boot.groups.map(({ group }) => group).filter((group) => !group.is_archived || group.id === draft.group)
+    .sort((a, b) => leading(a.id) - leading(b.id));
+  const friends = boot.friends.map((friend) => friend.user).sort((a, b) => leading(a.id) - leading(b.id));
+  const [adding, setAdding] = useState(friends.length === 0);
   return (
-    <>
+    <Part label="With">
       {groups.length > 0 && (
-        <Choices
-          scroll options={[{ value: "", label: "No group" }, ...groups.map((group) => ({ value: group.id, label: group.name }))]}
-          selected={draft.group ?? ""} onSelect={(group) => onChange((current) => chooseGroup(current, group || null))}
-        />
+        <Chips scroll>
+          {groups.map((group) => (
+            <Chip
+              key={group.id} icon={groupTypes[group.group_type].icon} selected={draft.group === group.id}
+              onClick={() => onChange((current) => chooseGroup(current, current.group === group.id ? null : group.id))}
+            >
+              {group.name}
+            </Chip>
+          ))}
+        </Chips>
       )}
       {!draft.group && (
         <>
-          {friends.length > 0 && (
-            <Chips>
-              {friends.map((friend) => (
-                <Chip
-                  key={friend.id} selected={draft.people.includes(friend.id)}
-                  leading={<Avatar name={friend.name} color={friend.avatar_color} size={24} />}
-                  onClick={() => onChange((current) => togglePerson(current, friend.id))}
-                >
-                  {friend.name}
-                </Chip>
-              ))}
-            </Chips>
+          <Chips scroll={friends.length >= SCROLL_FROM}>
+            {friends.map((friend) => (
+              <Chip
+                key={friend.id} selected={draft.people.includes(friend.id)}
+                leading={<Avatar name={friend.name} color={friend.avatar_color} size={24} />}
+                onClick={() => onChange((current) => togglePerson(current, friend.id))}
+              >
+                {friend.name}
+              </Chip>
+            ))}
+            {!adding && <Chip icon="person_add" onClick={() => setAdding(true)}>Someone new</Chip>}
+          </Chips>
+          {adding && (
+            <AddPerson onAdd={(name) => attempt(() => {
+              const person = findOrAddPerson(name, friends);
+              onChange((current) => (current.people.includes(person.id) ? current : togglePerson(current, person.id)));
+            })} />
           )}
-          <AddPerson onAdd={(name) => attempt(() => {
-            const person = findOrAddPerson(name, friends);
-            onChange((current) => (current.people.includes(person.id) ? current : togglePerson(current, person.id)));
-          })} />
         </>
       )}
-    </>
-  );
-}
-
-function PersonLine({ id, people, children }: { id: string; people: People; children: ComponentChildren }) {
-  const user = people.get(id);
-  return (
-    <label class="pick">
-      <Avatar name={user?.name ?? ""} color={user?.avatar_color} size={32} />
-      <span>{nameOf(id, ME, people)}</span>
-      {children}
-    </label>
-  );
-}
-
-function MoneyInput({ value, onInput, currency, label, signed }: {
-  value: string | undefined;
-  onInput: (value: string) => void;
-  currency: string;
-  label: string;
-  signed?: boolean;
-}) {
-  return (
-    <span class="small-input wide">
-      {symbolOf(currency).trim()}
-      {/* The decimal pad has no minus key on many keyboards. */}
-      <input
-        aria-label={label} placeholder="0" autocomplete="off" inputMode={signed ? "text" : "decimal"} value={value ?? ""}
-        onInput={(event) => onInput(event.currentTarget.value)}
-      />
-    </span>
+    </Part>
   );
 }
 
 type EditorProps = { draft: Draft; people: People; onChange: (next: Partial<Draft>) => void };
 
-function PayerEditor({ draft, people, onChange }: EditorProps) {
+function PaidBy({ draft, people, onChange }: EditorProps) {
   const name = (id: string) => people.get(id)?.name ?? "";
+  const several = () =>
+    onChange({
+      severalPaid: true,
+      paid: Object.keys(draft.paid).length === 0 && draft.amount ? { [draft.payer]: draft.amount } : draft.paid,
+    });
   return (
-    <>
-      {draft.severalPaid
-        ? draft.people.map((id) => (
-          <PersonLine key={id} id={id} people={people}>
-            <MoneyInput
-              label={`Paid by ${name(id)}`} value={draft.paid[id]} currency={draft.currency}
-              onInput={(text) => onChange({ paid: { ...draft.paid, [id]: text } })}
-            />
-          </PersonLine>
-        ))
-        : (
-          <Chips>
-            {draft.people.map((id) => (
-              <Chip
-                key={id} selected={draft.payer === id} onClick={() => onChange({ payer: id })}
-                leading={<Avatar name={name(id)} color={people.get(id)?.avatar_color} size={24} />}
-              >
-                {short(id, people)}
-              </Chip>
-            ))}
-          </Chips>
-        )}
-      {draft.people.length > 1 && (
-        <Switch
-          label="More than one person paid" checked={draft.severalPaid}
-          onChange={(severalPaid) => onChange({
-            severalPaid,
-            paid: severalPaid && Object.keys(draft.paid).length === 0 && draft.amount ? { [draft.payer]: draft.amount } : draft.paid,
-          })}
-        />
+    <Part label="Paid by">
+      <Chips scroll={draft.people.length >= SCROLL_FROM}>
+        {draft.people.map((id) => (
+          <Chip
+            key={id} selected={!draft.severalPaid && draft.payer === id} onClick={() => onChange({ payer: id, severalPaid: false })}
+            leading={<Avatar name={name(id)} color={people.get(id)?.avatar_color} size={24} />}
+          >
+            {short(id, people)}
+          </Chip>
+        ))}
+        <Chip icon="people" selected={draft.severalPaid} onClick={several}>Several</Chip>
+      </Chips>
+      {draft.severalPaid && (
+        <div>
+          {draft.people.map((id) => (
+            <PersonLine key={id} id={id} people={people}>
+              <MoneyInput
+                label={`Paid by ${name(id)}`} value={draft.paid[id]} currency={draft.currency}
+                onInput={(text) => onChange({ paid: { ...draft.paid, [id]: text } })}
+              />
+            </PersonLine>
+          ))}
+        </div>
       )}
-    </>
+    </Part>
   );
 }
 
-const Switch = ({ label, checked, onChange }: { label: string; checked: boolean; onChange: (checked: boolean) => void }) => (
-  <label class="pick">
-    <span class="grow">{label}</span>
-    <input type="checkbox" role="switch" class="switch" checked={checked} onChange={(event) => onChange(event.currentTarget.checked)} />
-  </label>
-);
-
-function SplitEditor(props: EditorProps) {
+/** How it is divided. Everyone is on one line, with what they pay and the way to change it. */
+function Split({ preview, ...props }: EditorProps & { preview: Resolved | string | null }) {
   const { draft, people, onChange } = props;
   const name = (id: string) => people.get(id)?.name ?? "";
   const step = (id: string, by: number) =>
     onChange({ weights: { ...draft.weights, [id]: String(Math.max(0, (Number(draft.weights[id]) || 0) + by)) } });
+  const shares = preview && typeof preview === "object" ? preview.shares : [];
+  const cost = (id: string) => {
+    const share = shares.find((entry) => entry.user_id === id);
+    return share && share.owed_minor > 0 ? money(share.owed_minor, draft.currency) : undefined;
+  };
   return (
-    <>
+    <Part label="Split">
       <Choices
         options={(Object.keys(splitModes) as SplitMode[]).map((value) => ({ value, label: splitModes[value] }))}
-        selected={draft.mode} onSelect={(mode) => onChange({ mode })}
+        selected={draft.mode} onSelect={(mode) => onChange({ mode })} scroll
       />
       {draft.mode === "adjustment" && (
         <p class="muted small">Split equally, then add to or take from anyone's part. Use a minus sign for less.</p>
       )}
-      {draft.mode === "itemized"
-        ? <ItemsEditor {...props} />
-        : draft.people.map((id) => (
-          <PersonLine key={id} id={id} people={people}>
+      {draft.mode === "itemized" && <ItemsEditor {...props} />}
+      {shares.length > 0 && (
+        <SplitBar
+          parts={shares.map((share) => ({
+            id: share.user_id, amount: share.owed_minor, color: personColor(people.get(share.user_id)?.avatar_color),
+          }))}
+          label={`Split: ${shares.map((share) => `${short(share.user_id, people)} ${money(share.owed_minor, draft.currency)}`).join(", ")}`}
+        />
+      )}
+      <div>
+        {draft.people.map((id) => (
+          <PersonLine key={id} id={id} people={people} cost={draft.mode === "exact" ? undefined : cost(id)}>
             {draft.mode === "equal" && (
               <input
                 type="checkbox" class="checkbox" checked={draft.sharing.includes(id)}
@@ -376,7 +318,40 @@ function SplitEditor(props: EditorProps) {
             )}
           </PersonLine>
         ))}
-    </>
+      </div>
+      {typeof preview === "string" && <p class="still-to-do" role="status">{preview}</p>}
+    </Part>
+  );
+}
+
+function PersonLine({ id, people, cost, children }: { id: string; people: People; cost?: string; children: ComponentChildren }) {
+  const user = people.get(id);
+  return (
+    <label class="pick">
+      <Avatar name={user?.name ?? ""} color={user?.avatar_color} size={32} />
+      <span>{nameOf(id, ME, people)}</span>
+      {cost && <span class="row-amount">{cost}</span>}
+      {children}
+    </label>
+  );
+}
+
+function MoneyInput({ value, onInput, currency, label, signed }: {
+  value: string | undefined;
+  onInput: (value: string) => void;
+  currency: string;
+  label: string;
+  signed?: boolean;
+}) {
+  return (
+    <span class="small-input wide">
+      {symbolOf(currency).trim()}
+      {/* The decimal pad has no minus key on many keyboards. */}
+      <input
+        aria-label={label} placeholder="0" autocomplete="off" inputMode={signed ? "text" : "decimal"} value={value ?? ""}
+        onInput={(event) => onInput(event.currentTarget.value)}
+      />
+    </span>
   );
 }
 
@@ -426,26 +401,36 @@ function ItemsEditor({ draft, people, onChange }: EditorProps) {
   );
 }
 
-/** What each person ends up with, updated as you type. */
-function Preview({ preview, currency, people }: { preview: Resolved | string | null; currency: string; people: People }) {
-  if (!preview) return null;
-  if (typeof preview === "string") return <p class="split-preview danger small">{preview}</p>;
-  const shares = preview.shares.filter((share) => share.owed_minor > 0);
+function DateChips({ day, onPick }: { day: string; onPick: (day: string) => void }) {
+  const now = today();
+  const yesterday = addDays(now, -1);
+  const other = day !== now && day !== yesterday;
   return (
-    <div class="split-preview">
-      <SplitBar
-        parts={shares.map((share) => ({
-          id: share.user_id, amount: share.owed_minor, color: personColor(people.get(share.user_id)?.avatar_color),
-        }))}
-        label={`Split: ${shares.map((share) => `${short(share.user_id, people)} ${money(share.owed_minor, currency)}`).join(", ")}`}
-      />
-      {shares.map((share) => (
-        <div key={share.user_id} class="share-line">
-          <Avatar name={people.get(share.user_id)?.name ?? ""} color={people.get(share.user_id)?.avatar_color} size={22} />
-          <span>{nameOf(share.user_id, ME, people)}</span>
-          <span class="row-amount">{money(share.owed_minor, currency)}</span>
-        </div>
-      ))}
+    <Chips>
+      <Chip selected={day === now} onClick={() => onPick(now)}>Today</Chip>
+      <Chip selected={day === yesterday} onClick={() => onPick(yesterday)}>Yesterday</Chip>
+      <label class={other ? "chip menu-chip active" : "chip menu-chip"}>
+        <Icon name="calendar_today" size={17} />{other ? friendlyDate(day) : "Other day"}
+        <input
+          type="date" class="over" aria-label="Other day" value={day} onClick={(event) => event.currentTarget.showPicker?.()}
+          onChange={(event) => onPick(event.currentTarget.value || now)}
+        />
+      </label>
+    </Chips>
+  );
+}
+
+/** Follows the choice, because what you type can change it while it is off to the side. */
+function CategoryChips({ selected, onSelect }: { selected: Category; onSelect: (category: Category) => void }) {
+  const row = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const chips = row.current?.querySelector<HTMLElement>(".chips");
+    const chip = chips?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (chips && chip) chips.scrollTo({ left: chip.offsetLeft - chips.offsetLeft - (chips.clientWidth - chip.clientWidth) / 2 });
+  }, [selected]);
+  return (
+    <div ref={row}>
+      <Choices options={allCategories.map((value) => ({ value, ...categories[value] }))} selected={selected} onSelect={onSelect} scroll />
     </div>
   );
 }
@@ -463,10 +448,13 @@ function RepeatEditor({ draft, onChange }: Omit<EditorProps, "people">) {
       />
       {draft.repeats && (
         <>
-          <Switch
-            label="Stop on a date" checked={draft.until !== null}
-            onChange={(stops) => onChange({ until: stops ? addMonths(draft.date, 6) : null })}
-          />
+          <label class="pick">
+            <span class="grow">Stop on a date</span>
+            <input
+              type="checkbox" role="switch" class="switch" checked={draft.until !== null}
+              onChange={(event) => onChange({ until: event.currentTarget.checked ? addMonths(draft.date, 6) : null })}
+            />
+          </label>
           {draft.until !== null && (
             <DateField label="Last date" value={draft.until} onChange={(until) => onChange({ until: until || null })} />
           )}
@@ -479,35 +467,27 @@ function RepeatEditor({ draft, onChange }: Omit<EditorProps, "people">) {
   );
 }
 
-function ReceiptEditor({ receipt, onPick, onRemove }: {
-  receipt: string | null;
-  onPick: (file: File) => void;
-  onRemove: () => void;
-}) {
+/** Phones offer both the camera and the photo library here by themselves. */
+const ReceiptChip = ({ onPick }: { onPick: (file: File) => void }) => (
+  <label class="chip menu-chip">
+    <Icon name="photo_camera" size={17} />Receipt
+    <input
+      type="file" accept="image/*" class="over" aria-label="Add a photo of the receipt"
+      onChange={(event) => {
+        const file = event.currentTarget.files?.[0];
+        if (file) onPick(file);
+        event.currentTarget.value = "";
+      }}
+    />
+  </label>
+);
+
+function ReceiptPhoto({ receipt, onRemove }: { receipt: string; onRemove: () => void }) {
   const url = useReceipt(receipt);
-  const pick = (event: { currentTarget: HTMLInputElement }) => {
-    const file = event.currentTarget.files?.[0];
-    if (file) onPick(file);
-    event.currentTarget.value = "";
-  };
   return (
-    <>
-      {receipt && (
-        <div class="receipt-photo">
-          {url ? <img src={url} alt="Receipt photo" /> : <p class="muted small">This photo is on another device.</p>}
-          <IconButton icon="close" label="Remove photo" onClick={onRemove} />
-        </div>
-      )}
-      <div class="buttons">
-        <label class="button secondary only-touch">
-          <Icon name="photo_camera" size={18} />Take photo
-          <input type="file" accept="image/*" capture="environment" class="hidden" onChange={pick} />
-        </label>
-        <label class="button secondary">
-          <Icon name="photo_library" size={18} />Choose
-          <input type="file" accept="image/*" class="hidden" onChange={pick} />
-        </label>
-      </div>
-    </>
+    <div class="receipt-photo">
+      {url ? <img src={url} alt="Receipt photo" /> : <p class="muted small">This photo is on another device.</p>}
+      <IconButton icon="close" label="Remove photo" onClick={onRemove} />
+    </div>
   );
 }

@@ -371,7 +371,7 @@ impl SplitwiseService {
         if let Some(name) = req.name {
             let trimmed = name.trim();
             if trimmed.is_empty() {
-                return Err(CoreError::InvalidInput("name cannot be blank".to_string()));
+                return Err(CoreError::InvalidInput("Enter a name".to_string()));
             }
             candidate.name = trimmed.to_string();
         }
@@ -552,7 +552,7 @@ impl SplitwiseService {
         let name = req.name.trim();
         if name.is_empty() {
             return Err(CoreError::InvalidInput(
-                "friend name cannot be blank".to_string(),
+                "Enter a name".to_string(),
             ));
         }
         let mut email = None;
@@ -612,7 +612,7 @@ impl SplitwiseService {
             let trimmed = name.trim();
             if trimmed.is_empty() {
                 return Err(CoreError::InvalidInput(
-                    "friend name cannot be blank".to_string(),
+                    "Enter a name".to_string(),
                 ));
             }
             candidate.name = trimmed.to_string();
@@ -669,7 +669,7 @@ impl SplitwiseService {
             .unwrap_or(false);
         if unsettled {
             return Err(CoreError::Conflict(format!(
-                "cannot remove '{friend_name}' while balance is unsettled"
+                "Settle up with {friend_name} before removing them"
             )));
         }
 
@@ -680,7 +680,7 @@ impl SplitwiseService {
             .any(|g| g.member_ids.iter().any(|m| m == friend_id))
         {
             return Err(CoreError::Conflict(format!(
-                "cannot remove '{friend_name}': remove them from all groups first"
+                "Take {friend_name} out of your groups first"
             )));
         }
 
@@ -700,7 +700,7 @@ impl SplitwiseService {
         });
         if referenced_exp || referenced_st || referenced_rec {
             return Err(CoreError::Conflict(format!(
-                "cannot remove '{friend_name}': referenced by existing expenses, settlements, or recurring rules"
+                "{friend_name} is part of expenses or payments you recorded, so they have to stay"
             )));
         }
 
@@ -868,7 +868,7 @@ impl SplitwiseService {
         let name = req.name.trim();
         if name.is_empty() {
             return Err(CoreError::InvalidInput(
-                "group name cannot be blank".to_string(),
+                "Enter a name".to_string(),
             ));
         }
         let current_id = self.current_user_id()?;
@@ -937,7 +937,7 @@ impl SplitwiseService {
             let trimmed = name.trim();
             if trimmed.is_empty() {
                 return Err(CoreError::InvalidInput(
-                    "group name cannot be blank".to_string(),
+                    "Enter a name".to_string(),
                 ));
             }
             candidate.name = trimmed.to_string();
@@ -1021,7 +1021,7 @@ impl SplitwiseService {
         let balances = compute_member_balances(&g_exp, &g_st, None);
         if balances.iter().any(|b| b.net_minor != 0) {
             return Err(CoreError::Conflict(format!(
-                "cannot delete group '{group_name}' while members have unsettled balances; settle up or archive it instead"
+                "People in {group_name} still owe each other. Settle up first, or archive the group instead."
             )));
         }
 
@@ -1078,7 +1078,7 @@ impl SplitwiseService {
 
         if self.state.groups[idx].member_ids.contains(&req.user_id) {
             return Err(CoreError::Conflict(format!(
-                "'{member_name}' is already a member of this group"
+                "{member_name} is already in this group"
             )));
         }
         self.state.groups[idx].member_ids.push(req.user_id.clone());
@@ -1133,7 +1133,7 @@ impl SplitwiseService {
             .any(|b| b.user_id == req.user_id && b.net_minor != 0)
         {
             return Err(CoreError::Conflict(format!(
-                "cannot remove {member_name} from '{group_name}' while they have an unsettled balance"
+                "{member_name} is not settled up in {group_name} yet"
             )));
         }
 
@@ -1145,7 +1145,7 @@ impl SplitwiseService {
         });
         if in_active_recurring {
             return Err(CoreError::Conflict(format!(
-                "cannot remove {member_name}: referenced by an active recurring expense in '{group_name}'"
+                "{member_name} is part of a recurring bill in {group_name}. Stop that bill first."
             )));
         }
 
@@ -1249,8 +1249,8 @@ impl SplitwiseService {
 
     fn preview_split(&self, req: PreviewSplitRequest) -> Result<SplitPreviewResponse, CoreError> {
         let info = validate_supported_currency(&req.currency)?;
-        let payers = validate_and_normalize_payers(&req.payers, req.total_minor)?;
-        let computed = compute_shares(req.total_minor, &req.split_input)?;
+        let payers = validate_and_normalize_payers(&req.payers, req.total_minor, &req.currency)?;
+        let computed = compute_shares(req.total_minor, &req.split_input, &req.currency)?;
         Ok(SplitPreviewResponse {
             total_minor: req.total_minor,
             currency: info.code,
@@ -1267,13 +1267,13 @@ impl SplitwiseService {
         let description = req.description.trim();
         if description.is_empty() {
             return Err(CoreError::InvalidInput(
-                "expense description cannot be blank".to_string(),
+                "Say what this was for".to_string(),
             ));
         }
         let currency = validate_supported_currency(&req.currency)?.code;
         parse_date(&req.date)?;
-        let payers = validate_and_normalize_payers(&req.payers, req.total_minor)?;
-        let computed = compute_shares(req.total_minor, &req.split_input)?;
+        let payers = validate_and_normalize_payers(&req.payers, req.total_minor, &req.currency)?;
+        let computed = compute_shares(req.total_minor, &req.split_input, &req.currency)?;
 
         let involved: Vec<String> = payers
             .iter()
@@ -1348,13 +1348,13 @@ impl SplitwiseService {
         let description = req.description.trim();
         if description.is_empty() {
             return Err(CoreError::InvalidInput(
-                "expense description cannot be blank".to_string(),
+                "Say what this was for".to_string(),
             ));
         }
         let currency = validate_supported_currency(&req.currency)?.code;
         parse_date(&req.date)?;
-        let payers = validate_and_normalize_payers(&req.payers, req.total_minor)?;
-        let computed = compute_shares(req.total_minor, &req.split_input)?;
+        let payers = validate_and_normalize_payers(&req.payers, req.total_minor, &req.currency)?;
+        let computed = compute_shares(req.total_minor, &req.split_input, &req.currency)?;
 
         let involved: Vec<String> = payers
             .iter()
@@ -1606,7 +1606,7 @@ impl SplitwiseService {
         let body = req.body.trim();
         if body.is_empty() {
             return Err(CoreError::InvalidInput(
-                "comment body cannot be blank".to_string(),
+                "Write a comment first".to_string(),
             ));
         }
         let current_id = self.current_user_id()?;
@@ -1722,7 +1722,7 @@ impl SplitwiseService {
         let description = req.description.trim();
         if description.is_empty() {
             return Err(CoreError::InvalidInput(
-                "recurring expense description cannot be blank".to_string(),
+                "Say what this is for".to_string(),
             ));
         }
         let currency = validate_supported_currency(&req.currency)?.code;
@@ -1732,15 +1732,15 @@ impl SplitwiseService {
                 let end = parse_date(raw)?;
                 if end < start {
                     return Err(CoreError::InvalidInput(
-                        "end_date cannot be before start_date".to_string(),
+                        "The last date cannot be before the first one".to_string(),
                     ));
                 }
                 Some(format_date(end))
             }
             _ => None,
         };
-        let payers = validate_and_normalize_payers(&req.payers, req.total_minor)?;
-        let computed = compute_shares(req.total_minor, &req.split_input)?;
+        let payers = validate_and_normalize_payers(&req.payers, req.total_minor, &req.currency)?;
+        let computed = compute_shares(req.total_minor, &req.split_input, &req.currency)?;
         let involved: Vec<String> = payers
             .iter()
             .map(|p| p.user_id.clone())
@@ -1807,7 +1807,7 @@ impl SplitwiseService {
             let trimmed = desc.trim();
             if trimmed.is_empty() {
                 return Err(CoreError::InvalidInput(
-                    "recurring expense description cannot be blank".to_string(),
+                    "Say what this is for".to_string(),
                 ));
             }
             candidate.description = trimmed.to_string();
@@ -1852,8 +1852,8 @@ impl SplitwiseService {
 
         // Re-validate payers and split against effective total_minor.
         candidate.payers =
-            validate_and_normalize_payers(&candidate.payers, candidate.total_minor)?;
-        let computed = compute_shares(candidate.total_minor, &candidate.split_input)?;
+            validate_and_normalize_payers(&candidate.payers, candidate.total_minor, &candidate.currency)?;
+        let computed = compute_shares(candidate.total_minor, &candidate.split_input, &candidate.currency)?;
         let involved: Vec<String> = candidate
             .payers
             .iter()
@@ -1939,8 +1939,8 @@ impl SplitwiseService {
             }
 
             let norm_payers =
-                validate_and_normalize_payers(&rule_snapshot.payers, rule_snapshot.total_minor)?;
-            let computed = compute_shares(rule_snapshot.total_minor, &rule_snapshot.split_input)?;
+                validate_and_normalize_payers(&rule_snapshot.payers, rule_snapshot.total_minor, &rule_snapshot.currency)?;
+            let computed = compute_shares(rule_snapshot.total_minor, &rule_snapshot.split_input, &rule_snapshot.currency)?;
 
             let mut last_gen = rule_snapshot.last_generated_date.clone();
             for date_str in due_dates {
@@ -2111,12 +2111,12 @@ impl SplitwiseService {
         let group_id = self.normalize_group_id(req.group_id.as_deref())?;
         if req.from_user_id == req.to_user_id {
             return Err(CoreError::InvalidInput(
-                "settlement sender and receiver must be different users".to_string(),
+                "Choose two different people".to_string(),
             ));
         }
         if req.amount_minor <= 0 {
             return Err(CoreError::InvalidInput(
-                "settlement amount_minor must be > 0".to_string(),
+                "Enter an amount above 0".to_string(),
             ));
         }
         let currency = validate_supported_currency(&req.currency)?.code;
@@ -2171,7 +2171,7 @@ impl SplitwiseService {
         let current_id = self.current_user_id()?;
         self.ensure_user_exists(&req.friend_id)?;
         if req.friend_id == current_id {
-            return Err(CoreError::InvalidInput("choose a friend to settle with".to_string()));
+            return Err(CoreError::InvalidInput("Choose a friend to settle with".to_string()));
         }
         let date = format_date(parse_date(&req.date)?);
         let note = req.note.unwrap_or_default().trim().to_string();
@@ -2235,7 +2235,7 @@ impl SplitwiseService {
         }
         if recorded.is_empty() {
             return Err(CoreError::InvalidInput(format!(
-                "you and {friend_name} are already settled up"
+                "You and {friend_name} are already settled up"
             )));
         }
         self.persist_or_rollback(prev, recorded)
@@ -2279,7 +2279,7 @@ impl SplitwiseService {
     /// Creates the budget for a category, or replaces the one it already has.
     fn set_budget(&mut self, req: SetBudgetRequest) -> Result<Budget, CoreError> {
         if req.amount_minor <= 0 {
-            return Err(CoreError::InvalidInput("budget must be more than 0".to_string()));
+            return Err(CoreError::InvalidInput("Enter an amount above 0".to_string()));
         }
         let currency = validate_supported_currency(&req.currency)?.code;
         let ts = now_rfc3339();
@@ -2347,13 +2347,13 @@ impl SplitwiseService {
         }
         if candidate.from_user_id == candidate.to_user_id {
             return Err(CoreError::InvalidInput(
-                "settlement sender and receiver must be different users".to_string(),
+                "Choose two different people".to_string(),
             ));
         }
         if let Some(amt) = req.amount_minor {
             if amt <= 0 {
                 return Err(CoreError::InvalidInput(
-                    "settlement amount_minor must be > 0".to_string(),
+                    "Enter an amount above 0".to_string(),
                 ));
             }
             candidate.amount_minor = amt;
@@ -2487,7 +2487,8 @@ impl SplitwiseService {
     // ========================================================================
 
     fn import_backup_json(&mut self, json_content: &str) -> Result<BootstrapData, CoreError> {
-        let mut imported = parse_and_validate_backup(json_content)?;
+        let mut imported = parse_and_validate_backup(json_content)
+            .map_err(|_| CoreError::Import("This is not a Splitwiser backup, or the file is damaged".to_string()))?;
         let actor_id = imported
             .users
             .iter()
@@ -2565,9 +2566,7 @@ fn apply_optional_email(slot: &mut Option<String>, input: Option<String>) -> Res
         if trimmed.is_empty() {
             *slot = None;
         } else if !trimmed.contains('@') || trimmed.chars().any(|c| c.is_whitespace()) {
-            return Err(CoreError::InvalidInput(format!(
-                "invalid email address '{trimmed}'"
-            )));
+            return Err(CoreError::InvalidInput("Check the email address".to_string()));
         } else {
             *slot = Some(trimmed.to_string());
         }
@@ -2581,9 +2580,7 @@ fn apply_optional_upi(slot: &mut Option<String>, input: Option<String>) -> Resul
         if trimmed.is_empty() {
             *slot = None;
         } else if !trimmed.contains('@') || trimmed.chars().any(|c| c.is_whitespace()) {
-            return Err(CoreError::InvalidInput(format!(
-                "invalid UPI ID '{trimmed}': must contain '@' and no whitespace"
-            )));
+            return Err(CoreError::InvalidInput("Check the UPI ID. It looks like name@bank.".to_string()));
         } else {
             *slot = Some(trimmed.to_string());
         }

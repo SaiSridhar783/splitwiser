@@ -743,8 +743,8 @@ fn make_exp(
     comments: Vec<ExpenseComment>,
     is_deleted: bool,
 ) -> Result<Expense, CoreError> {
-    let norm_payers = validate_and_normalize_payers(&payers, total_minor)?;
-    let computed = compute_shares(total_minor, &split_input)?;
+    let norm_payers = validate_and_normalize_payers(&payers, total_minor, currency)?;
+    let computed = compute_shares(total_minor, &split_input, currency)?;
     Ok(Expense {
         id: id.to_string(),
         group_id: group_id.map(|s| s.to_string()),

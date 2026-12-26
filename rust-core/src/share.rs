@@ -468,7 +468,7 @@ pub fn start_sharing(state: &mut AppState, req: &ShareGroupRequest) -> Result<Sh
         set_my_name(state, name);
     }
     if !has_real_name(state) {
-        return Err(CoreError::InvalidInput("enter your name so the others know who you are".to_string()));
+        return Err(CoreError::InvalidInput("Enter your name, so the others know who you are".to_string()));
     }
     let shared = SharedGroup {
         group_id: req.group_id.clone(),
@@ -486,7 +486,7 @@ pub fn start_sharing(state: &mut AppState, req: &ShareGroupRequest) -> Result<Sh
 /// What someone sees before joining: the group's name and who is in it.
 pub fn preview(state: &AppState, records: &[SharedRecord]) -> Result<SharedGroupPreview, CoreError> {
     let group = records.iter().find(|r| r.kind == SharedRecordKind::Group)
-        .ok_or_else(|| CoreError::NotFound("no group was found for this code".to_string()))?;
+        .ok_or_else(|| CoreError::NotFound("No group was found for this code".to_string()))?;
     let group: GroupBody = parse(group)?;
     let members: Vec<SharedMember> = records.iter()
         .filter(|r| r.kind == SharedRecordKind::Member)
@@ -520,19 +520,19 @@ fn member_named_like_me(state: &AppState, members: &[SharedMember]) -> Option<St
 }
 
 pub fn join(state: &mut AppState, req: JoinSharedGroupRequest) -> Result<Group, CoreError> {
-    let code = find_code(&req.code).ok_or_else(|| CoreError::InvalidInput("that is not a group code".to_string()))?;
+    let code = find_code(&req.code).ok_or_else(|| CoreError::InvalidInput("That is not a group code".to_string()))?;
     let preview = preview(state, &req.records)?;
     if state.groups.iter().any(|g| g.id == preview.group_id) {
-        return Err(CoreError::Conflict("this group is already on this phone".to_string()));
+        return Err(CoreError::Conflict("You are already in this group".to_string()));
     }
     let member = req.member_id.as_ref()
-        .map(|id| preview.members.iter().find(|m| m.id == *id).ok_or_else(|| CoreError::NotFound("that person is not in the group".to_string())))
+        .map(|id| preview.members.iter().find(|m| m.id == *id).ok_or_else(|| CoreError::NotFound("That person is not in the group any more".to_string())))
         .transpose()?;
     match (member, req.your_name.as_deref().map(str::trim).filter(|n| !n.is_empty())) {
         (_, Some(name)) => set_my_name(state, name),
         (Some(member), None) if !has_real_name(state) => set_my_name(state, &member.name),
         (None, None) if !has_real_name(state) => {
-            return Err(CoreError::InvalidInput("enter your name so the others know who you are".to_string()));
+            return Err(CoreError::InvalidInput("Enter your name, so the others know who you are".to_string()));
         }
         _ => {}
     }
