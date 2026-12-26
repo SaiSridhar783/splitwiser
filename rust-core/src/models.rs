@@ -626,6 +626,30 @@ pub struct GroupSummary {
     pub your_converted_net_minor: i64,
     pub display_currency: String,
     pub expense_count: usize,
+    /// Who owes you and whom you owe in this group, largest first.
+    pub your_debts: Vec<DebtEdge>,
+}
+
+/// What happened in a group in one currency, over one month or since the start.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct GroupTotals {
+    pub currency: String,
+    pub spent_minor: i64,
+    pub you_paid_minor: i64,
+    pub your_share_minor: i64,
+    pub payments_made_minor: i64,
+    pub payments_received_minor: i64,
+    /// How much this moved your balance: above zero is in your favour.
+    pub balance_change_minor: i64,
+    /// Everyone who paid or shared something, largest payer first.
+    pub members: Vec<MemberTotals>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MemberTotals {
+    pub user_id: String,
+    pub paid_minor: i64,
+    pub share_minor: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1333,6 +1357,14 @@ pub struct ListActivityRequest {
     pub limit: Option<usize>,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+pub struct GroupTotalsRequest {
+    pub id: String,
+    /// `YYYY-MM`. Everything since the start when absent.
+    #[serde(default)]
+    pub month: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct InsightsRequest {
     #[serde(default)]
@@ -1388,6 +1420,7 @@ pub enum EngineCommand {
 
     ListGroups(ListGroupsRequest),
     GetGroupDetail(IdRequest),
+    GetGroupTotals(GroupTotalsRequest),
     CreateGroup(CreateGroupRequest),
     UpdateGroup(UpdateGroupRequest),
     ArchiveGroup(ArchiveGroupRequest),

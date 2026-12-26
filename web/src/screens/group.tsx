@@ -1,21 +1,28 @@
 import { useState } from "preact/hooks";
 import { run, useMaybe, useQuery } from "../engine.ts";
-import { firstName, groupBy, money, monthTitle, nameOf, peopleCount, type People } from "../format.ts";
+import { groupBy, money, monthTitle, nameOf, type People } from "../format.ts";
 import { back, go, link, route } from "../router.ts";
 import { shareText } from "../share-out.ts";
 import { groupDeleted } from "../sync.ts";
 import type { Bootstrap, DebtEdge, GroupDetail, Settlement, User } from "../types.ts";
 import {
   AddPerson, Avatar, Balances, Button, Card, Choices, Confirm, Dialog, Empty, ErrorBanner, IconButton, Menu, Page,
-  personColor, Row, say, Section, SplitBar, SwitchRow, Tile, useAttempt,
+  Row, say, Section, SwitchRow, Tile, useAttempt,
 } from "../ui.tsx";
 import { AddExpenseButton } from "./add-button.tsx";
 import { ExpenseRow, ME, SettlementRow, usePeople } from "./expense-row.tsx";
-import { findOrAddPerson, friendsNotIn, GroupDialog } from "./groups.tsx";
+import { DebtLine, findOrAddPerson, friendsNotIn, GroupDialog, GroupTile } from "./groups.tsx";
 import { Gone } from "./gone.tsx";
 import { SharingCard } from "./sharing.tsx";
+import { Totals } from "./totals.tsx";
+
+const tabs: { value: "expenses" | "balances" | "totals"; label: string }[] = [
+  { value: "expenses", label: "Expenses" }, { value: "balances", label: "Balances" }, { value: "totals", label: "Totals" },
+];
 
 type Open = { kind: "edit" | "people" | "delete" } | { kind: "payment"; settlement: Settlement } | null;
+
+const DEBTS_SHOWN = 4;
 
 export function GroupPage({ id }: { id: string }) {
   const detail = useMaybe<GroupDetail>("get_group_detail", { id });
@@ -25,11 +32,11 @@ export function GroupPage({ id }: { id: string }) {
   if (!detail) return <Gone title="Group" what="This group" />;
 
   const { group } = detail;
-  const tab = route.value.query.get("tab") === "balances" ? "balances" : "expenses";
-  // Part of the address, so Back from an expense returns to the same half.
+  const tab = tabs.find((entry) => entry.value === route.value.query.get("tab"))?.value ?? "expenses";
+  // Part of the address, so Back from an expense returns to the same part.
   const setTab = (next: string) => {
-    history.replaceState(history.state, "", `#${link(`/groups/${id}`, { tab: next === "balances" ? next : null })}`);
-    route.value = { ...route.value, query: new URLSearchParams(next === "balances" ? { tab: next } : {}) };
+    history.replaceState(history.state, "", `#${link(`/groups/${id}`, { tab: next === "expenses" ? null : next })}`);
+    route.value = { ...route.value, query: new URLSearchParams(next === "expenses" ? {} : { tab: next }) };
   };
   const close = () => setOpen(null);
 
@@ -55,23 +62,20 @@ export function GroupPage({ id }: { id: string }) {
       <ErrorBanner message={error} onDismiss={dismiss} />
       <Summary
         detail={detail} people={people} onAddPeople={() => setOpen({ kind: "people" })}
-        onSettle={() => go(link("/settle", { group: id }))}
+        onSettle={() => go(link("/settle", { group: id }))} onSeeAll={() => setTab("balances")}
       />
       <SharingCard group={group} />
       <div class="switcher">
-        <Choices
-          options={[{ value: "expenses", label: "Expenses" }, { value: "balances", label: "Balances" }]}
-          selected={tab} onSelect={setTab}
-        />
+        <Choices options={tabs} selected={tab} onSelect={setTab} />
       </div>
-      {tab === "expenses"
-        ? (
+      {tab === "totals" && <Totals detail={detail} people={people} />}
+      {tab === "expenses" && (
           <Timeline
             detail={detail} people={people} onRestore={(expense) => attempt(() => run("restore_expense", { id: expense }))}
             onOpenPayment={(settlement) => setOpen({ kind: "payment", settlement })}
           />
-        )
-        : (
+      )}
+      {tab === "balances" && (
           <Settling
             detail={detail} people={people} onManagePeople={() => setOpen({ kind: "people" })}
             onSimplify={(simplify) => attempt(() => run("update_group", { id, simplify_debts: simplify }))}
@@ -122,49 +126,37 @@ export function RemovePayment({ settlement, whose, onClose, attempt }: {
 const totals = (detail: GroupDetail) =>
   detail.total_spent_by_currency.map((total) => money(total.amount_minor, total.currency)).join(" + ");
 
-/** Your position, then the group's total divided by who paid for it. */
-function Summary({ detail, people, onSettle, onAddPeople }: {
+/** Your position, and with whom. */
+function Summary({ detail, people, onSettle, onAddPeople, onSeeAll }: {
   detail: GroupDetail;
   people: People;
   onSettle: () => void;
   onAddPeople: () => void;
+  onSeeAll: () => void;
 }) {
   const yours = detail.member_balances
     .filter((balance) => balance.user_id === ME)
     .map((balance) => ({ currency: balance.currency, amount_minor: balance.net_minor }));
-  // Amounts in different currencies cannot share one bar, so it shows the most used one.
-  const uses = (currency: string) => detail.expenses.filter((e) => !e.is_deleted && e.currency === currency).length;
-  const main = detail.total_spent_by_currency.toSorted((a, b) => uses(b.currency) - uses(a.currency))[0]?.currency;
-  const payers = detail.members
-    .map((member) => ({
-      member,
-      name: firstName(nameOf(member.id, ME, people)),
-      paid: detail.member_balances
-        .filter((balance) => balance.user_id === member.id && balance.currency === main)
-        .reduce((sum, balance) => sum + balance.paid_minor, 0),
-    }))
-    .filter((payer) => payer.paid > 0)
-    .sort((a, b) => b.paid - a.paid);
-
+  const debts = detail.active_debts.filter((debt) => [debt.from_user_id, debt.to_user_id].includes(ME))
+    .sort((a, b) => b.amount_minor - a.amount_minor);
   return (
     <Card>
       <div class="summary">
-        <Balances balances={yours} fallback={detail.display_currency} positive="you get back" zero="You are settled up here" large />
-        {main && (
-          <>
-            <p class="muted small-gap">{totals(detail)} spent by {peopleCount(detail.members.length).toLowerCase()}</p>
-            <SplitBar
-              parts={payers.map(({ member, paid }) => ({ id: member.id, amount: paid, color: personColor(member.avatar_color) }))}
-              label={`Who paid: ${payers.map(({ name, paid }) => `${name} ${money(paid, main)}`).join(", ")}`}
-            />
-            <div class="legend">
-              {payers.map(({ member, name, paid }) => (
-                <span key={member.id}>
-                  <i class="dot" style={{ background: personColor(member.avatar_color) }} />{name} paid {money(paid, main)}
-                </span>
-              ))}
-            </div>
-          </>
+        <div class="summary-top">
+          <GroupTile group={detail.group} size={64} />
+          <Balances
+            balances={yours} fallback={detail.display_currency} positive="you are owed" zero="You are settled up here" large
+          />
+        </div>
+        {debts.length > 0 && (
+          <div class="debts">
+            {debts.slice(0, DEBTS_SHOWN).map((debt) => (
+              <DebtLine key={debt.from_user_id + debt.to_user_id + debt.currency} debt={debt} people={people} />
+            ))}
+            {debts.length > DEBTS_SHOWN && (
+              <button type="button" class="debt" onClick={onSeeAll}>and {debts.length - DEBTS_SHOWN} more</button>
+            )}
+          </div>
         )}
         {detail.members.length < 2
           ? (
@@ -175,7 +167,7 @@ function Summary({ detail, people, onSettle, onAddPeople }: {
           )
           : (
             <div class="buttons">
-              <Button icon="payments" onClick={onSettle}>Settle up</Button>
+              <Button icon="payments" settle onClick={onSettle}>Settle up</Button>
               <Button icon="share" secondary onClick={() => shareText(balancesMessage(detail, people))}>Share</Button>
             </div>
           )}
@@ -211,8 +203,8 @@ function Timeline({ detail, people, onRestore, onOpenPayment }: {
   onOpenPayment: (settlement: Settlement) => void;
 }) {
   const entries = [
-    ...detail.expenses.map((expense) => ({ ...expense, row: <ExpenseRow key={expense.id} expense={expense} people={people} onRestore={() => onRestore(expense.id)} /> })),
-    ...detail.settlements.map((settlement) => ({ ...settlement, row: <SettlementRow key={settlement.id} settlement={settlement} people={people} onClick={() => onOpenPayment(settlement)} /> })),
+    ...detail.expenses.map((expense) => ({ ...expense, row: <ExpenseRow key={expense.id} dated expense={expense} people={people} onRestore={() => onRestore(expense.id)} /> })),
+    ...detail.settlements.map((settlement) => ({ ...settlement, row: <SettlementRow key={settlement.id} dated settlement={settlement} people={people} onClick={() => onOpenPayment(settlement)} /> })),
   ].sort((a, b) => b.date.localeCompare(a.date) || b.created_at.localeCompare(a.created_at));
 
   if (entries.length === 0) {

@@ -10,7 +10,7 @@ import {
   Avatar, Balance, Button, Card, Chevron, Confirm, Dialog, ErrorBanner, Field, IconButton, Menu, Page, personColor, Row, say,
   Section, SplitBar, Tile, useAttempt,
 } from "../ui.tsx";
-import { ME, netFor, usePeople } from "./expense-row.tsx";
+import { ME, netFor, usePeople, tileOf } from "./expense-row.tsx";
 import { Gone } from "./gone.tsx";
 import { splitModes } from "./groups.tsx";
 import { frequencies } from "./plan-rows.tsx";
@@ -86,7 +86,7 @@ export function ExpensePage({ id }: { id: string }) {
               <div class={expense.is_deleted ? "row-title struck wrap" : "row-title wrap"}>{expense.description}</div>
               <div class="headline">{money(expense.total_minor, expense.currency)}</div>
             </div>
-            <Tile icon={categories[expense.category].icon} size={48} />
+            <Tile {...tileOf(expense.category)} size={48} />
           </div>
           <p class="muted small">
             {joined(friendlyDate(expense.date), categories[expense.category].label, rule && `Repeats ${frequencies[rule.frequency].toLowerCase()}`)}

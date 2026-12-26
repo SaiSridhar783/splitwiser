@@ -1,10 +1,10 @@
 import type { ComponentChildren } from "preact";
 import { useMemo } from "preact/hooks";
 import { useQuery } from "../engine.ts";
-import { firstName, friendlyDate, joined, money, nameOf, type People } from "../format.ts";
+import { firstName, friendlyDate, joined, money, nameOf, type People, shortMonth } from "../format.ts";
 import { categories } from "../icons.tsx";
 import { ME } from "../draft.ts";
-import type { Bootstrap, Expense, Settlement, User } from "../types.ts";
+import type { Bootstrap, Category, Expense, Settlement, User } from "../types.ts";
 import { Balance, IconButton, Row, Tile } from "../ui.tsx";
 import { paymentMethods } from "./settle.tsx";
 
@@ -31,10 +31,18 @@ function payerSummary(expense: Expense, people: People): string {
   return `${who} paid ${money(expense.total_minor, expense.currency)}`;
 }
 
+export const tileOf = (category: Category) => ({ icon: categories[category].icon, color: categories[category].color });
+
+const Day = ({ date }: { date: string }) => (
+  <span class="day"><small>{shortMonth(date)}</small>{Number(date.slice(8))}</span>
+);
+
 /** An expense in any list: what it was, who paid, and what it means for you. */
-export function ExpenseRow({ expense, people, context = friendlyDate(expense.date), onRestore }: {
+export function ExpenseRow({ expense, people, dated, context = dated ? undefined : friendlyDate(expense.date), onRestore }: {
   expense: Expense;
   people: People;
+  /** Puts the day in front, for a list that is already divided by month. */
+  dated?: boolean;
   context?: string;
   onRestore?: () => void;
 }) {
@@ -46,10 +54,10 @@ export function ExpenseRow({ expense, people, context = friendlyDate(expense.dat
       // The amount goes first: if the line runs out of room, a group name can be cut but money cannot.
       subtitle={joined(expense.is_deleted ? "Deleted" : payerSummary(expense, people), context)}
       href={`/expense/${expense.id}`}
-      leading={<Tile icon={categories[expense.category].icon} />}
+      leading={<>{dated && <Day date={expense.date} />}<Tile {...tileOf(expense.category)} /></>}
       trailing={!expense.is_deleted && (
         <Balance
-          minor={netFor(expense, ME)} currency={expense.currency} positive="you lent" negative="you owe"
+          minor={netFor(expense, ME)} currency={expense.currency} positive="you lent" negative="you borrowed"
           zero={involved ? "even" : "not involved"}
         />
       )}
@@ -64,9 +72,10 @@ export function ExpenseRow({ expense, people, context = friendlyDate(expense.dat
   );
 }
 
-export function SettlementRow({ settlement, people, onClick, trailing }: {
+export function SettlementRow({ settlement, people, dated, onClick, trailing }: {
   settlement: Settlement;
   people: People;
+  dated?: boolean;
   onClick?: () => void;
   trailing?: ComponentChildren;
 }) {
@@ -77,10 +86,10 @@ export function SettlementRow({ settlement, people, onClick, trailing }: {
       title={`${from} paid ${to === "You" ? "you" : to}`}
       struck={settlement.is_deleted}
       subtitle={joined(
-        friendlyDate(settlement.date), paymentMethods[settlement.payment_method], settlement.note,
+        !dated && friendlyDate(settlement.date), paymentMethods[settlement.payment_method], settlement.note,
       )}
       onClick={onClick}
-      leading={<Tile icon="payments" />}
+      leading={<>{dated && <Day date={settlement.date} />}<Tile icon="payments" color="#0E8F73" /></>}
       trailing={trailing ?? <span class="row-amount">{money(settlement.amount_minor, settlement.currency)}</span>}
     />
   );

@@ -3,6 +3,7 @@ import { dueIn, joined, money } from "../format.ts";
 import { categories } from "../icons.tsx";
 import type { BudgetStatus, Category, Frequency, RecurringRule } from "../types.ts";
 import { Meter, Row, Tile } from "../ui.tsx";
+import { tileOf } from "./expense-row.tsx";
 
 export const frequencies: Record<Frequency, string> = {
   daily: "Daily",
@@ -24,7 +25,7 @@ export function BudgetRow({ status, subtitle, onClick }: { status: BudgetStatus;
   const left = money(status.remaining_minor, budget.currency, { absolute: true });
   return (
     <button type="button" class="row budget" onClick={onClick}>
-      <Tile icon={budget.category ? categories[budget.category].icon : "pie_chart"} />
+      {budget.category ? <Tile {...tileOf(budget.category)} /> : <Tile icon="pie_chart" />}
       <span class="row-text">
         <span class="row-title">{budgetName(budget.category)}</span>
         <span class="row-subtitle">{subtitle ?? `${Math.floor(used / 100)}% used`}</span>
@@ -51,7 +52,7 @@ export function RecurringRow({ rule, context, showFrequency, onClick, menu }: {
       title={rule.description}
       subtitle={joined(rule.active ? dueIn(rule.next_due_date) : "Paused", showFrequency && frequencies[rule.frequency], context)}
       onClick={onClick}
-      leading={<Tile icon={categories[rule.category].icon} />}
+      leading={<Tile {...tileOf(rule.category)} />}
       trailing={<><span class="row-amount">{money(rule.total_minor, rule.currency)}</span>{menu}</>}
     />
   );

@@ -405,3 +405,54 @@ fn amounts_in_the_activity_feed_are_grouped() {
     assert_eq!(format_minor_amount(4_500, "JPY"), "¥4,500");
     assert_eq!(format_minor_amount(99_999, "USD"), "$999.99");
 }
+
+#[test]
+fn group_totals_add_up_by_month_and_overall() {
+    let engine = Ledger::empty();
+    let asha = engine.ok(json!({ "cmd": "add_friend", "payload": { "name": "Asha" } }))["id"].as_str().expect("id").to_string();
+    let group = engine.ok(json!({ "cmd": "create_group", "payload": {
+        "name": "Flat", "group_type": "home", "member_ids": [asha], "default_currency": "INR"
+    } }))["id"].as_str().expect("id").to_string();
+    let spend = |payer: &str, total: i64, date: &str| {
+        engine.ok(json!({ "cmd": "add_expense", "payload": {
+            "group_id": group, "description": "Food", "total_minor": total, "currency": "INR", "category": "groceries",
+            "date": date, "payers": [{ "user_id": payer, "paid_minor": total }],
+            "split_input": { "mode": "equal", "participant_ids": ["u_self", asha] }
+        } }))
+    };
+    spend("u_self", 100_000, "2026-11-20");
+    spend(&asha, 30_000, "2026-12-05");
+    let removed = spend("u_self", 77_700, "2026-12-06");
+    engine.ok(json!({ "cmd": "delete_expense", "payload": { "id": removed["id"] } }));
+    engine.ok(json!({ "cmd": "record_settlement", "payload": {
+        "from_user_id": asha, "to_user_id": "u_self", "amount_minor": 20_000, "currency": "INR",
+        "date": "2026-12-10", "payment_method": "upi", "group_id": group
+    } }));
+
+    let totals = |month: Value| {
+        let all = engine.ok(json!({ "cmd": "get_group_totals", "payload": { "id": group, "month": month } }));
+        assert_eq!(all.as_array().expect("list").len(), 1);
+        all[0].clone()
+    };
+    let all_time = totals(Value::Null);
+    assert_eq!(all_time["spent_minor"], 130_000);
+    assert_eq!(all_time["you_paid_minor"], 100_000);
+    assert_eq!(all_time["your_share_minor"], 65_000);
+    assert_eq!(all_time["payments_received_minor"], 20_000);
+    assert_eq!(all_time["balance_change_minor"], 15_000);
+    assert_eq!(all_time["members"][0], json!({ "user_id": "u_self", "paid_minor": 100_000, "share_minor": 65_000 }));
+
+    let december = totals(json!("2026-12"));
+    assert_eq!(december["spent_minor"], 30_000);
+    assert_eq!(december["you_paid_minor"], 0);
+    assert_eq!(december["balance_change_minor"], -35_000);
+    let october = engine.ok(json!({ "cmd": "get_group_totals", "payload": { "id": group, "month": "2026-10" } }));
+    assert_eq!(october, json!([]));
+
+    // The whole of it is what the group page says you are owed, and the list says by whom.
+    let listed = engine.ok(json!({ "cmd": "list_groups", "payload": {} }));
+    assert_eq!(listed[0]["your_balances_by_currency"][0]["amount_minor"], 15_000);
+    assert_eq!(listed[0]["your_debts"].as_array().expect("debts").len(), 1);
+    assert_eq!(listed[0]["your_debts"][0]["from_user_id"], json!(asha));
+    assert_eq!(listed[0]["your_debts"][0]["amount_minor"], 15_000);
+}

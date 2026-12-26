@@ -12,14 +12,14 @@ type Children = { children?: ComponentChildren };
 
 export function Page({ title, tab, close, actions, footer, children }: Children & {
   title: string;
-  /** One of the five main pages: a large title and no Back button. */
+  /** One of the four main pages: a large title and no Back button. */
   tab?: boolean;
   close?: boolean;
   actions?: ComponentChildren;
   footer?: ComponentChildren;
 }) {
   useEffect(() => {
-    document.title = title === "Home" ? "Splitwiser" : `${title} · Splitwiser`;
+    document.title = title === "Groups" ? "Splitwiser" : `${title} · Splitwiser`;
   }, [title]);
   return (
     <>
@@ -84,8 +84,18 @@ export function Row({ title, subtitle, leading, trailing, href, onClick, struck,
 
 export const Chevron = () => <span class="faint"><Icon name="keyboard_arrow_right" /></span>;
 
-export const Tile = ({ icon, size = 40, danger }: { icon: IconName; size?: number; danger?: boolean }) => (
-  <span class={danger ? "tile danger" : "tile"} style={{ width: `${size}px`, height: `${size}px`, borderRadius: `${size * 0.3}px` }}>
+/** With a colour it is lightly tinted, or `solid` for something that should stand out. */
+export const Tile = ({ icon, size = 40, danger, color, solid }: {
+  icon: IconName;
+  size?: number;
+  danger?: boolean;
+  color?: string;
+  solid?: boolean;
+}) => (
+  <span
+    class={`tile${danger ? " danger" : ""}${color ? (solid ? " solid" : " tinted") : ""}`}
+    style={{ width: `${size}px`, height: `${size}px`, borderRadius: `${size * 0.3}px`, "--tile": color }}
+  >
     <Icon name={icon} size={size / 2} />
   </span>
 );
@@ -218,13 +228,15 @@ export const Meter = ({ fraction, tone }: { fraction: number; tone: "ink" | "war
 
 // Controls
 
-export function Button({ children, icon, secondary, danger, ...rest }: Children & {
+export function Button({ children, icon, secondary, settle, danger, ...rest }: Children & {
   icon?: IconName;
   secondary?: boolean;
+  /** Orange: for paying what is owed. */
+  settle?: boolean;
   danger?: boolean;
 } & ButtonHTMLAttributes) {
   return (
-    <button type="button" {...rest} class={`button${secondary ? " secondary" : ""}${danger ? " danger" : ""}`}>
+    <button type="button" {...rest} class={`button${secondary ? " secondary" : ""}${settle ? " settle" : ""}${danger ? " danger" : ""}`}>
       {icon && <Icon name={icon} size={18} />}
       <span>{children}</span>
     </button>

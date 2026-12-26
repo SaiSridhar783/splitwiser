@@ -141,6 +141,20 @@ export interface GroupSummary {
   your_converted_net_minor: number;
   display_currency: string;
   expense_count: number;
+  /** Who owes you and whom you owe here, largest first. */
+  your_debts: DebtEdge[];
+}
+
+/** One currency of a group, over a month or since the start. */
+export interface GroupTotals {
+  currency: string;
+  spent_minor: number;
+  you_paid_minor: number;
+  your_share_minor: number;
+  payments_made_minor: number;
+  payments_received_minor: number;
+  balance_change_minor: number;
+  members: { user_id: string; paid_minor: number; share_minor: number }[];
 }
 
 export interface GroupDetail {

@@ -24,25 +24,25 @@ export function Icon({ name, size = 24 }: { name: IconName; size?: number }) {
   );
 }
 
-export const categories: Record<Category, { label: string; icon: IconName }> = {
-  general: { label: "General", icon: "receipt_long" },
-  groceries: { label: "Groceries", icon: "shopping_cart" },
-  dining: { label: "Dining", icon: "restaurant" },
-  rent: { label: "Rent", icon: "home" },
-  utilities: { label: "Utilities", icon: "bolt" },
-  internet: { label: "Internet", icon: "wifi" },
-  transportation: { label: "Transport", icon: "directions_car" },
-  fuel: { label: "Fuel", icon: "local_gas_station" },
-  flight: { label: "Flight", icon: "flight" },
-  hotel: { label: "Hotel", icon: "hotel" },
-  entertainment: { label: "Fun", icon: "celebration" },
-  movies: { label: "Movies", icon: "movie" },
-  shopping: { label: "Shopping", icon: "shopping_bag" },
-  healthcare: { label: "Health", icon: "local_hospital" },
-  insurance: { label: "Insurance", icon: "shield" },
-  gifts: { label: "Gifts", icon: "card_giftcard" },
-  subscriptions: { label: "Subscriptions", icon: "subscriptions" },
-  education: { label: "Education", icon: "school" },
+export const categories: Record<Category, { label: string; icon: IconName; color: string }> = {
+  general: { label: "General", icon: "receipt_long", color: "#64748B" },
+  groceries: { label: "Groceries", icon: "shopping_cart", color: "#16A34A" },
+  dining: { label: "Dining", icon: "restaurant", color: "#EA580C" },
+  rent: { label: "Rent", icon: "home", color: "#4F46E5" },
+  utilities: { label: "Utilities", icon: "bolt", color: "#CA8A04" },
+  internet: { label: "Internet", icon: "wifi", color: "#0284C7" },
+  transportation: { label: "Transport", icon: "directions_car", color: "#2563EB" },
+  fuel: { label: "Fuel", icon: "local_gas_station", color: "#DC2626" },
+  flight: { label: "Flight", icon: "flight", color: "#0891B2" },
+  hotel: { label: "Hotel", icon: "hotel", color: "#7C3AED" },
+  entertainment: { label: "Fun", icon: "celebration", color: "#DB2777" },
+  movies: { label: "Movies", icon: "movie", color: "#9333EA" },
+  shopping: { label: "Shopping", icon: "shopping_bag", color: "#E11D48" },
+  healthcare: { label: "Health", icon: "local_hospital", color: "#DC2626" },
+  insurance: { label: "Insurance", icon: "shield", color: "#0F766E" },
+  gifts: { label: "Gifts", icon: "card_giftcard", color: "#C026D3" },
+  subscriptions: { label: "Subscriptions", icon: "subscriptions", color: "#4F46E5" },
+  education: { label: "Education", icon: "school", color: "#0369A1" },
 };
 export const allCategories = Object.keys(categories) as Category[];
 
@@ -52,3 +52,8 @@ export const groupTypes: Record<GroupType, { label: string; icon: IconName }> = 
   couple: { label: "Couple", icon: "favorite" },
   other: { label: "Other", icon: "category" },
 };
+
+const GROUP_COLORS = ["#0E8F73", "#E0562A", "#4F5BD5", "#B83B7E", "#2479C7", "#B7791F"];
+/** Comes from the id, so a shared group has the same colour for everyone in it. */
+export const groupColor = (id: string) =>
+  GROUP_COLORS[[...id].reduce((sum, letter) => sum + letter.charCodeAt(0), 0) % GROUP_COLORS.length]!;

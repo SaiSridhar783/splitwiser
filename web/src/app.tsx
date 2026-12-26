@@ -13,7 +13,6 @@ import { FriendPage, Friends } from "./screens/friends.tsx";
 import { Gone } from "./screens/gone.tsx";
 import { GroupPage } from "./screens/group.tsx";
 import { Groups } from "./screens/groups.tsx";
-import { Home } from "./screens/home.tsx";
 import { Insights } from "./screens/insights.tsx";
 import { Join } from "./screens/join.tsx";
 import { Recurring } from "./screens/recurring.tsx";
@@ -24,8 +23,7 @@ import type { Settings } from "./types.ts";
 import { Button, Toast } from "./ui.tsx";
 
 const tabs: { path: string; label: string; icon: IconName; adds?: boolean }[] = [
-  { path: "", label: "Home", icon: "home", adds: true },
-  { path: "groups", label: "Groups", icon: "groups", adds: true },
+  { path: "", label: "Groups", icon: "groups", adds: true },
   { path: "friends", label: "Friends", icon: "people", adds: true },
   { path: "activity", label: "Activity", icon: "history" },
   { path: "account", label: "Account", icon: "account_circle" },
@@ -33,7 +31,9 @@ const tabs: { path: string; label: string; icon: IconName; adds?: boolean }[] = 
 
 export function App() {
   useTheme();
-  const { path, query } = route.value;
+  const { path: [first = "", ...rest], query } = route.value;
+  // Groups is the first page, with or without its name in the address.
+  const path = first === "groups" && rest.length === 0 ? [] : [first, ...rest].filter(Boolean);
   const tab = path.length <= 1 ? tabs.find((entry) => entry.path === (path[0] ?? "")) : undefined;
   const address = `${path.join("/")}?${path[0] === "groups" ? "" : query}`;
   return (
@@ -56,8 +56,8 @@ export function App() {
 
 function Screen({ path: [area = "", id, action], query }: { path: string[]; query: URLSearchParams }) {
   switch (area) {
-    case "": return <Home />;
-    case "groups": return id ? <GroupPage id={id} /> : <Groups />;
+    case "": return <Groups />;
+    case "groups": return <GroupPage id={id!} />;
     case "friends": return id ? <FriendPage id={id} /> : <Friends />;
     case "activity": return <ActivityFeed />;
     case "account": return <Account />;

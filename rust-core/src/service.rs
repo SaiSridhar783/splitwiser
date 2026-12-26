@@ -120,6 +120,7 @@ impl SplitwiseService {
 
             EngineCommand::ListGroups(req) => to_value(self.list_groups(req.include_archived)?),
             EngineCommand::GetGroupDetail(req) => to_value(self.get_group_detail(&req.id)?),
+            EngineCommand::GetGroupTotals(req) => to_value(self.get_group_totals(&req)?),
             EngineCommand::CreateGroup(req) => to_value(self.create_group(req)?),
             EngineCommand::UpdateGroup(req) => to_value(self.update_group(req)?),
             EngineCommand::ArchiveGroup(req) => to_value(self.archive_group(req)?),
@@ -783,6 +784,15 @@ impl SplitwiseService {
             &self.state.fx_rates,
         );
 
+        let debts = if g.simplify_debts {
+            compute_simplified_debts_for_scope(&g_exp, &g_st, Some(g.id.as_str()))
+        } else {
+            compute_raw_pairwise_debts(&g_exp, &g_st, Some(g.id.as_str()))
+        };
+        let mut your_debts = debts.unwrap_or_default();
+        your_debts.retain(|d| d.from_user_id == current_id || d.to_user_id == current_id);
+        your_debts.sort_by_key(|d| std::cmp::Reverse(d.amount_minor));
+
         GroupSummary {
             group: g.clone(),
             member_count: g.member_ids.len(),
@@ -791,7 +801,68 @@ impl SplitwiseService {
             your_converted_net_minor,
             display_currency: display_currency.to_string(),
             expense_count: g_exp.len(),
+            your_debts,
         }
+    }
+
+    fn get_group_totals(&self, req: &GroupTotalsRequest) -> Result<Vec<GroupTotals>, CoreError> {
+        let id = self.ensure_group_exists(&req.id)?.id.as_str();
+        let me = self.current_user_id()?;
+        let counts = |group_id: &Option<String>, date: &str| {
+            group_id.as_deref() == Some(id) && req.month.as_deref().is_none_or(|month| date.starts_with(month))
+        };
+        let mut by_currency: BTreeMap<&str, GroupTotals> = BTreeMap::new();
+        fn of<'a, 'b>(all: &'b mut BTreeMap<&'a str, GroupTotals>, currency: &'a str) -> &'b mut GroupTotals {
+            all.entry(currency).or_insert_with(|| GroupTotals {
+                currency: currency.to_string(),
+                spent_minor: 0,
+                you_paid_minor: 0,
+                your_share_minor: 0,
+                payments_made_minor: 0,
+                payments_received_minor: 0,
+                balance_change_minor: 0,
+                members: Vec::new(),
+            })
+        }
+        fn member<'a>(totals: &'a mut GroupTotals, user_id: &str) -> &'a mut MemberTotals {
+            let at = totals.members.iter().position(|m| m.user_id == user_id).unwrap_or_else(|| {
+                totals.members.push(MemberTotals { user_id: user_id.to_string(), paid_minor: 0, share_minor: 0 });
+                totals.members.len() - 1
+            });
+            &mut totals.members[at]
+        }
+        for e in self.state.expenses.iter().filter(|e| !e.is_deleted && counts(&e.group_id, &e.date)) {
+            let totals = of(&mut by_currency, &e.currency);
+            totals.spent_minor += e.total_minor;
+            for payer in &e.payers {
+                member(totals, &payer.user_id).paid_minor += payer.paid_minor;
+            }
+            for share in &e.shares {
+                member(totals, &share.user_id).share_minor += share.owed_minor;
+            }
+        }
+        for s in self.state.settlements.iter().filter(|s| !s.is_deleted && counts(&s.group_id, &s.date)) {
+            let totals = of(&mut by_currency, &s.currency);
+            if s.from_user_id == me {
+                totals.payments_made_minor += s.amount_minor;
+            } else if s.to_user_id == me {
+                totals.payments_received_minor += s.amount_minor;
+            }
+        }
+        let mut all: Vec<GroupTotals> = by_currency.into_values().collect();
+        for totals in &mut all {
+            totals.members.retain(|m| m.paid_minor != 0 || m.share_minor != 0);
+            totals.members.sort_by(|a, b| b.paid_minor.cmp(&a.paid_minor).then(b.share_minor.cmp(&a.share_minor)));
+            if let Some(mine) = totals.members.iter().find(|m| m.user_id == me) {
+                totals.you_paid_minor = mine.paid_minor;
+                totals.your_share_minor = mine.share_minor;
+            }
+            totals.balance_change_minor = totals.you_paid_minor - totals.your_share_minor
+                + totals.payments_made_minor
+                - totals.payments_received_minor;
+        }
+        all.sort_by_key(|totals| std::cmp::Reverse(totals.spent_minor));
+        Ok(all)
     }
 
     fn get_group_detail(&self, group_id: &str) -> Result<GroupDetail, CoreError> {

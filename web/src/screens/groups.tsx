@@ -1,14 +1,16 @@
 import { useState } from "preact/hooks";
-import { run, useQuery } from "../engine.ts";
-import { joined, money, peopleCount } from "../format.ts";
-import { groupTypes } from "../icons.tsx";
+import { addDueBills, run, useQuery } from "../engine.ts";
+import { firstName, joined, money, nameOf, peopleCount, type People } from "../format.ts";
+import { groupColor, groupTypes } from "../icons.tsx";
 import { go } from "../router.ts";
 import { sharingAvailable } from "../sync.ts";
-import type { Bootstrap, FriendSummary, Group, GroupSummary, GroupType, SplitMode, User } from "../types.ts";
+import type { Bootstrap, DebtEdge, FriendSummary, Group, GroupSummary, GroupType, SplitMode, User } from "../types.ts";
 import {
-  AddPerson, Avatar, Button, Card, Chevron, Choices, CurrencyChips, Dialog, Empty, ErrorBanner, Field, IconButton, Page,
+  AddPerson, Avatar, Button, Card, Choices, CurrencyChips, Dialog, Empty, ErrorBanner, Field, IconButton, Page,
   Row, RowBalance, SwitchRow, Tile, useAttempt,
 } from "../ui.tsx";
+import { ME, usePeople } from "./expense-row.tsx";
+import { BalancePanel, QuickAdd, UpcomingBills, Welcome } from "./overview.tsx";
 
 export const splitModes: Record<SplitMode, string> = {
   equal: "Equally",
@@ -25,39 +27,94 @@ export function findOrAddPerson(name: string, friends: User[]): User {
   return same ?? run<User>("add_friend", { name });
 }
 
+/** The first page: where you stand, then every group with who owes whom. */
 export function Groups() {
+  const { balances, friends } = useQuery<Bootstrap>("get_bootstrap");
   const [archived, setArchived] = useState(false);
   const [creating, setCreating] = useState(false);
-  const groups = useQuery<GroupSummary[]>("list_groups", { include_archived: archived });
+  const groups = useQuery<GroupSummary[]>("list_groups", { include_archived: true });
+  const { error, attempt, dismiss } = useAttempt();
+  const people = usePeople();
+  const settled = (summary: GroupSummary) => summary.your_balances_by_currency.length === 0;
+  const shown = groups.filter(({ group }) => archived || !group.is_archived)
+    .sort((a, b) => Number(a.group.is_archived) - Number(b.group.is_archived) || Number(settled(a)) - Number(settled(b)));
+
   return (
     <Page title="Groups" tab actions={
       <>
         <IconButton icon="search" label="Search expenses" href="/search" />
-        <IconButton icon="add" label="Create a group" onClick={() => setCreating(true)} />
+        <IconButton icon="insights" label="Insights" href="/insights" />
+        <IconButton icon="group_add" label="Create a group" onClick={() => setCreating(true)} />
       </>
     }>
-      {groups.length === 0
+      <ErrorBanner message={error} onDismiss={dismiss} />
+      {friends.length + groups.length === 0
         ? (
-          <Empty
-            icon="groups" title="No groups yet" subtitle="Make one for a trip, a flat, or anything you regularly split."
-            action={{ label: "Create a group", onClick: () => setCreating(true) }}
+          <Welcome
+            onCreateGroup={() => setCreating(true)}
+            onLoadSample={() => attempt(() => { run("load_sample_data"); addDueBills(); })}
           />
         )
-        : <Card>{groups.map((summary) => <GroupRow key={summary.group.id} summary={summary} />)}</Card>}
-      {sharingAvailable && (
-        <Card>
-          <Row
-            title="Join with a code" subtitle="For a group someone shared with you" href="/join"
-            leading={<Tile icon="group_add" size={44} />} trailing={<Chevron />}
-          />
-        </Card>
-      )}
-      <button type="button" class="text-button wide" style="margin-top:8px" onClick={() => setArchived(!archived)}>
-        {archived ? "Hide archived groups" : "Show archived groups"}
-      </button>
+        : (
+          <div class="stack">
+            <BalancePanel balances={balances} />
+            <QuickAdd example={friends[0] ? firstName(friends[0].user.name) : "a friend"} />
+            {shown.length === 0
+              ? <Empty icon="groups" title="No groups yet" subtitle="Make one for a trip, a flat, or anything you regularly split." />
+              : <Card>{shown.map((summary) => <BigGroupRow key={summary.group.id} summary={summary} people={people} />)}</Card>}
+            <div class="buttons">
+              <Button secondary icon="group_add" onClick={() => setCreating(true)}>New group</Button>
+              {sharingAvailable && <Button secondary icon="login" onClick={() => go("/join")}>Join with a code</Button>}
+            </div>
+            {groups.some(({ group }) => group.is_archived) && (
+              <button type="button" class="text-button wide" onClick={() => setArchived(!archived)}>
+                {archived ? "Hide archived groups" : "Show archived groups"}
+              </button>
+            )}
+            <UpcomingBills groups={groups} />
+          </div>
+        )}
       {creating && <GroupDialog onClose={() => setCreating(false)} />}
     </Page>
   );
+}
+
+export const GroupTile = ({ group, size }: { group: Group; size: number }) => (
+  <Tile icon={groupTypes[group.group_type].icon} color={groupColor(group.id)} size={size} solid />
+);
+
+const DEBTS_SHOWN = 2;
+
+function BigGroupRow({ summary, people }: { summary: GroupSummary; people: People }) {
+  const { group, your_debts: debts, your_balances_by_currency: balances } = summary;
+  const net = balances.length > 1 ? summary.your_converted_net_minor : balances[0]?.amount_minor ?? 0;
+  const amount = money(net, balances.length > 1 ? summary.display_currency : balances[0]?.currency ?? "", { absolute: true });
+  return (
+    <a class="row group-row" href={`#/groups/${group.id}`}>
+      <GroupTile group={group} size={64} />
+      <span class="row-text">
+        <span class="group-name">{group.name}</span>
+        {balances.length === 0
+          ? <span class="group-balance muted">{summary.expense_count === 0 ? "No expenses yet" : "Settled up"}</span>
+          : (
+            <span class={`group-balance ${net < 0 ? "owe" : "owed"}`}>
+              {net < 0 ? "You owe" : "You are owed"} {balances.length > 1 && "≈ "}{amount}
+            </span>
+          )}
+        {debts.slice(0, DEBTS_SHOWN).map((debt) => <DebtLine key={debt.from_user_id + debt.to_user_id + debt.currency} debt={debt} people={people} />)}
+        {debts.length > DEBTS_SHOWN && <span class="debt">and {debts.length - DEBTS_SHOWN} more</span>}
+        {group.is_archived && <span class="debt">Archived</span>}
+      </span>
+    </a>
+  );
+}
+
+/** "Alex owes you ₹500.00", from your side of it. */
+export function DebtLine({ debt, people }: { debt: DebtEdge; people: People }) {
+  const amount = money(debt.amount_minor, debt.currency);
+  return debt.to_user_id === ME
+    ? <span class="debt">{firstName(nameOf(debt.from_user_id, ME, people))} owes you <b class="owed">{amount}</b></span>
+    : <span class="debt">You owe {firstName(nameOf(debt.to_user_id, ME, people))} <b class="owe">{amount}</b></span>;
 }
 
 export function GroupRow({ summary }: { summary: GroupSummary }) {
@@ -68,7 +125,7 @@ export function GroupRow({ summary }: { summary: GroupSummary }) {
       title={group.name}
       subtitle={joined(group.is_archived && "Archived", peopleCount(summary.member_count), spent && `${spent} spent`)}
       href={`/groups/${group.id}`}
-      leading={<Tile icon={groupTypes[group.group_type].icon} size={44} />}
+      leading={<GroupTile group={group} size={44} />}
       trailing={
         <RowBalance
           balances={summary.your_balances_by_currency} converted={summary.your_converted_net_minor}
