@@ -37,3 +37,8 @@ desktop.ini
 
 # Firebase project settings, downloaded from the Firebase console
 app/google-services.json
+
+# Website: installed packages, the compiled engine and the finished site
+web/node_modules/
+web/engine/
+web/dist/

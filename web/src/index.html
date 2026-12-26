@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Splitwiser</title>
+<meta name="description" content="Split shared costs with friends and groups. Works offline.">
+<meta name="theme-color" content="#f4f6f5">
+<meta name="apple-mobile-web-app-title" content="Splitwiser">
+<meta name="format-detection" content="telephone=no">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<script>
+  // Google sign-in only accepts one address, so visitors of the other one are sent there.
+  if (location.hostname.endsWith(".web.app")) location.replace(location.href.replace(".web.app", ".firebaseapp.com"));
+  var mode = localStorage.getItem("splitwiser.theme");
+  var dark = mode === "dark" || (mode !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+</script>
+<!-- built files -->
+</head>
+<body>
+<div id="app"><noscript>Splitwiser needs JavaScript.</noscript></div>
+</body>
+</html>
