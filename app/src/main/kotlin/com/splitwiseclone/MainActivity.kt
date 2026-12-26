@@ -1,0 +1,166 @@
+package com.splitwiseclone
+
+import android.os.Bundle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.splitwiseclone.ui.components.ErrorBanner
+import com.splitwiseclone.ui.navigation.SplitwiseNavHost
+import com.splitwiseclone.ui.theme.SplitwiseCloneTheme
+import com.splitwiseclone.ui.theme.ThemeMode
+import java.time.LocalDate
+
+class MainActivity : AppCompatActivity() {
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+
+        val container = (application as SplitwiseApp).container
+
+        setContent {
+            val themeMode by container.appLockManager.themeMode
+                .collectAsStateWithLifecycle(initialValue = ThemeMode.SYSTEM)
+            val appLockEnabled by container.appLockManager.isAppLockEnabled
+                .collectAsStateWithLifecycle(initialValue = null)
+
+            var isUnlocked by rememberSaveable { mutableStateOf(false) }
+            var lockError by rememberSaveable { mutableStateOf<String?>(null) }
+            var initialCheckDone by rememberSaveable { mutableStateOf(false) }
+            var autoPrompted by rememberSaveable { mutableStateOf(false) }
+            var recurringChecked by rememberSaveable { mutableStateOf(false) }
+
+            // Once DataStore emits the initial app-lock setting, determine initial lock state.
+            LaunchedEffect(appLockEnabled) {
+                val enabled = appLockEnabled ?: return@LaunchedEffect
+                if (!initialCheckDone) {
+                    initialCheckDone = true
+                    isUnlocked = !enabled || !container.appLockManager.canAuthenticate()
+                } else if (!enabled) {
+                    isUnlocked = true
+                    lockError = null
+                }
+            }
+
+            val triggerAuth: () -> Unit = {
+                lockError = null
+                if (!container.appLockManager.canAuthenticate()) {
+                    isUnlocked = true
+                } else {
+                    container.appLockManager.authenticate(
+                        activity = this@MainActivity,
+                        onSuccess = {
+                            isUnlocked = true
+                            lockError = null
+                        },
+                        onError = { message ->
+                            lockError = message
+                        },
+                    )
+                }
+            }
+
+            val needsLock = initialCheckDone && appLockEnabled == true && !isUnlocked
+
+            // Silently check and materialize any due recurring expenses only after unlock.
+            LaunchedEffect(initialCheckDone, needsLock) {
+                if (initialCheckDone && !needsLock && !recurringChecked) {
+                    recurringChecked = true
+                    container.engine.generateDueRecurring(LocalDate.now().toString())
+                }
+            }
+
+            LaunchedEffect(needsLock) {
+                if (needsLock && !autoPrompted) {
+                    autoPrompted = true
+                    triggerAuth()
+                }
+            }
+
+            SplitwiseCloneTheme(themeMode = themeMode) {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background,
+                ) {
+                    when {
+                        !initialCheckDone -> Unit
+                        needsLock -> AppLockGate(
+                            errorMessage = lockError,
+                            onUnlockClick = triggerAuth,
+                        )
+                        else -> SplitwiseNavHost(container = container)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppLockGate(
+    errorMessage: String?,
+    onUnlockClick: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 32.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(
+            imageVector = Icons.Default.Lock,
+            contentDescription = stringResource(R.string.app_lock_title),
+            modifier = Modifier.size(64.dp),
+            tint = MaterialTheme.colorScheme.primary,
+        )
+        Spacer(modifier = Modifier.height(20.dp))
+        Text(
+            text = stringResource(R.string.app_lock_title),
+            style = MaterialTheme.typography.headlineSmall,
+            color = MaterialTheme.colorScheme.onBackground,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = stringResource(R.string.app_lock_subtitle),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        if (!errorMessage.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(16.dp))
+            ErrorBanner(message = errorMessage)
+        }
+        Spacer(modifier = Modifier.height(24.dp))
+        Button(onClick = onUnlockClick) {
+            Text(text = stringResource(R.string.app_lock_button))
+        }
+    }
+}

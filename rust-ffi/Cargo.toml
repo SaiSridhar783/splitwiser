@@ -1,0 +1,17 @@
+[package]
+name = "splitwise-ffi"
+version = "1.0.0"
+edition = "2021"
+description = "JNI and C-ABI bridge exposing splitwise-core as libsplitwise_core"
+
+[lib]
+# Output shared library name must be `libsplitwise_core.so` to match
+# `System.loadLibrary("splitwise_core")` in Android NativeBridge.
+name = "splitwise_core"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# Aliased to avoid Rust crate-name shadowing if rust-core also uses lib name `splitwise_core`.
+splitwise_core_engine = { package = "splitwise-core", path = "../rust-core" }
+jni = "0.21"
+serde_json = "1.0"

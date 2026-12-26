@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Upper-left split-coin half-arc (exact 180-deg rotational twin of lower-right; max r = 25.7dp) -->
+    <path
+        android:pathData="M 42.40,54.85 L 33.58,63.68 A 22.60,22.60 0 0 1 63.68,33.58 L 54.85,42.40"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="6.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+
+    <!-- Lower-right split-coin half-arc (exact (108-x, 108-y) rotation around (54,54)) -->
+    <path
+        android:pathData="M 65.60,53.15 L 74.42,44.32 A 22.60,22.60 0 0 1 44.32,74.42 L 53.15,65.60"
+        android:strokeColor="#FFC8FFF1"
+        android:strokeWidth="6.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+
+    <!-- Perfectly centered coral-orange accent dot (r = 5.2dp at (54,54)) -->
+    <path
+        android:fillColor="#FFFF652F"
+        android:pathData="M 54,48.8 A 5.2,5.2 0 1 0 54,59.2 A 5.2,5.2 0 1 0 54,48.8 Z" />
+
+</vector>

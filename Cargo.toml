@@ -1,0 +1,16 @@
+[workspace]
+members = [
+    "rust-core",
+    "rust-ffi",
+]
+resolver = "2"
+
+[profile.release]
+# Keep stack unwinding enabled so std::panic::catch_unwind in rust-ffi can
+# catch panics across JNI/C-ABI boundaries and return JSON error envelopes
+# instead of aborting the Android process.
+panic = "unwind"
+lto = true
+codegen-units = 1
+opt-level = "s"
+strip = "symbols"

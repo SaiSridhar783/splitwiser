@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24"
+    android:tint="#FFFFFF">
+
+    <!-- Minimalist monochrome split-coin mark matching launcher icon -->
+    <path
+        android:pathData="M 7.58,12.32 L 4.21,15.69 A 8.62,8.62 0 0 1 15.69,4.21 L 12.32,7.58"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.36"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+
+    <path
+        android:pathData="M 16.42,11.68 L 19.79,8.31 A 8.62,8.62 0 0 1 8.31,19.79 L 11.68,16.42"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.36"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M 12,10 A 2,2 0 1 0 12,14 A 2,2 0 1 0 12,10 Z" />
+
+</vector>

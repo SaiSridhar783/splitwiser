@@ -1,0 +1,15 @@
+<resources>
+    <string name="app_name">Splitwiser</string>
+    <string name="notification_channel_reminders_name">Recurring Expense Reminders</string>
+    <string name="notification_channel_reminders_desc">Notifies you when recurring bills are generated or balances need attention.</string>
+    <string name="reminder_notification_title">Expenses Updated</string>
+    <string name="reminder_notification_body_generated">%1$d recurring expense(s) were added automatically.</string>
+    <string name="reminder_notification_body_check">Tap to review your shared expenses and balances.</string>
+    <string name="app_lock_title">Unlock Splitwiser</string>
+    <string name="app_lock_subtitle">Authenticate to view your expenses and balances.</string>
+    <string name="app_lock_button">Unlock</string>
+    <string name="share_export_title">Share export</string>
+    <string name="share_receipt_title">Share receipt</string>
+    <string name="share_invite_title">Share group invite</string>
+    <string name="payment_choose_app">Pay with</string>
+</resources>
