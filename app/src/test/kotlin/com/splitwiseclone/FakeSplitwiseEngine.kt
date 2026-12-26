@@ -516,6 +516,9 @@ class FakeSplitwiseEngine : SplitwiseEngine {
             buildBootstrap().groups.filter { includeArchived || !it.group.isArchived },
         )
 
+    override suspend fun getGroupTotals(id: String, month: String?) =
+        Result.success(emptyList<com.splitwiseclone.bridge.GroupTotals>())
+
     override suspend fun getGroupDetail(id: String): Result<GroupDetail> {
         maybeFail<GroupDetail>()?.let { return it }
         val group = groups.firstOrNull { it.id == id }

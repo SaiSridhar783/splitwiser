@@ -1,7 +1,11 @@
 package com.splitwiseclone.ui.groups
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -9,12 +13,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -26,30 +31,54 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.splitwiseclone.AppContainer
+import com.splitwiseclone.bridge.DebtEdge
+import com.splitwiseclone.bridge.Group
 import com.splitwiseclone.bridge.GroupSummary
 import com.splitwiseclone.bridge.MoneyFormatter
+import com.splitwiseclone.bridge.User
 import com.splitwiseclone.ui.components.AppTopBar
 import com.splitwiseclone.ui.components.BusyIndicator
 import com.splitwiseclone.ui.components.EmptyStateView
 import com.splitwiseclone.ui.components.ErrorBanner
 import com.splitwiseclone.ui.components.IconTile
-import com.splitwiseclone.ui.components.ListCard
 import com.splitwiseclone.ui.components.ListRow
 import com.splitwiseclone.ui.components.RowBalance
-import com.splitwiseclone.ui.components.RowChevron
+import com.splitwiseclone.ui.components.SecondaryButton
+import com.splitwiseclone.ui.components.SectionHeader
+import com.splitwiseclone.ui.components.balanceColor
 import com.splitwiseclone.ui.components.cardItems
+import com.splitwiseclone.ui.expenses.nameOf
+import com.splitwiseclone.ui.plan.RecurringRow
+import com.splitwiseclone.ui.theme.tabular
 
+private const val BILLS_SHOWN = 3
+private const val DEBTS_SHOWN = 2
+
+/** The first screen: where you stand, then every group with who owes whom. */
 @Composable
 fun GroupsListScreen(
     container: AppContainer,
     refreshVersion: Int = 0,
     onOpenGroup: (String) -> Unit,
     onJoinGroup: () -> Unit,
+    onQuickAdd: (String) -> Unit,
+    onOpenFriends: () -> Unit,
+    onOpenRecurring: () -> Unit,
+    onOpenInsights: () -> Unit,
     onOpenSearch: () -> Unit,
     onDataChanged: () -> Unit = {},
     modifier: Modifier = Modifier,
@@ -81,8 +110,11 @@ fun GroupsListScreen(
                 IconButton(onClick = onOpenSearch) {
                     Icon(Icons.Default.Search, contentDescription = "Search expenses")
                 }
+                IconButton(onClick = onOpenInsights) {
+                    Icon(Icons.Default.Insights, contentDescription = "Spending insights")
+                }
                 IconButton(onClick = { showCreateDialog = true }) {
-                    Icon(Icons.Default.Add, contentDescription = "Create a group")
+                    Icon(Icons.Default.GroupAdd, contentDescription = "Create a group")
                 }
             }
         },
@@ -103,45 +135,80 @@ fun GroupsListScreen(
                     }
                 }
 
-                if (state.groups.isEmpty()) {
-                    if (!state.isLoading) {
-                        item(key = "empty") {
-                            EmptyStateView(
-                                icon = Icons.Default.Groups,
-                                title = "No groups yet",
-                                subtitle = "Make one for a trip, a flat, or anything you regularly split.",
-                                actionLabel = "Create a group",
-                                onAction = { showCreateDialog = true },
-                            )
+                if (state.isLoading) return@LazyColumn
+                if (state.isBrandNew) {
+                    item(key = "welcome") {
+                        GettingStarted(
+                            onAddFriend = onOpenFriends,
+                            onCreateGroup = { showCreateDialog = true },
+                            onJoinGroup = onJoinGroup.takeIf { container.sync.available },
+                            onLoadSample = { vm.loadSampleData(onDataChanged) },
+                        )
+                    }
+                    return@LazyColumn
+                }
+
+                state.balances?.let { item(key = "balance") { BalancePanel(it) } }
+                item(key = "quick_add") {
+                    QuickAddField(
+                        text = state.quickText,
+                        exampleFriend = state.friends.firstOrNull()?.user?.name?.substringBefore(' '),
+                        onTextChange = vm::updateQuickText,
+                        onSubmit = {
+                            val text = state.quickText.trim()
+                            if (text.isNotEmpty()) {
+                                vm.updateQuickText("")
+                                onQuickAdd(text)
+                            }
+                        },
+                        modifier = Modifier.padding(vertical = 12.dp),
+                    )
+                }
+
+                val shown = state.shownGroups
+                if (shown.isEmpty()) {
+                    item(key = "empty") {
+                        EmptyStateView(
+                            icon = Icons.Default.Groups,
+                            title = "No groups yet",
+                            subtitle = "Make one for a trip, a flat, or anything you regularly split.",
+                        )
+                    }
+                }
+                val names = state.friends.associate { it.user.id to it.user }
+                cardItems(shown, key = { it.group.id }) { summary ->
+                    BigGroupRow(summary, state.currentUser?.id, names) { onOpenGroup(summary.group.id) }
+                }
+                item(key = "more") {
+                    Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        SecondaryButton("New group", { showCreateDialog = true }, Modifier.weight(1f), Icons.Default.GroupAdd)
+                        if (container.sync.available) {
+                            SecondaryButton("Join with a code", onJoinGroup, Modifier.weight(1f))
                         }
                     }
-                } else {
-                    cardItems(state.groups, key = { it.group.id }) { summary ->
-                        GroupRow(summary = summary, onClick = { onOpenGroup(summary.group.id) })
+                }
+                if (state.groups.any { it.group.isArchived }) {
+                    item(key = "archived") {
+                        TextButton(
+                            onClick = vm::toggleShowArchived,
+                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                        ) {
+                            Text(if (state.showArchived) "Hide archived groups" else "Show archived groups")
+                        }
                     }
                 }
 
-                if (!state.isLoading && container.sync.available) {
-                    item(key = "join") {
-                        ListCard(Modifier.padding(top = 12.dp)) {
-                            ListRow(
-                                title = "Join with a code",
-                                subtitle = "For a group someone shared with you",
-                                onClick = onJoinGroup,
-                                leading = { IconTile(Icons.Default.GroupAdd, size = 44.dp) },
-                                trailing = { RowChevron() },
-                            )
-                        }
+                if (state.upcoming.isNotEmpty()) {
+                    item(key = "bills_header") {
+                        SectionHeader("Upcoming bills", actionLabel = "Manage", onActionClick = onOpenRecurring)
                     }
-                }
-                if (!state.isLoading) {
-                    item(key = "archived") {
-                        TextButton(
-                            onClick = vm::toggleIncludeArchived,
-                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                        ) {
-                            Text(if (state.includeArchived) "Hide archived groups" else "Show archived groups")
-                        }
+                    cardItems(state.upcoming.take(BILLS_SHOWN), key = { it.id }) { rule ->
+                        RecurringRow(
+                            rule = rule,
+                            context = state.groups.firstOrNull { it.group.id == rule.groupId }?.group?.name,
+                            showFrequency = false,
+                            onClick = onOpenRecurring,
+                        )
                     }
                 }
             }
@@ -178,6 +245,87 @@ fun GroupsListScreen(
 
 fun peopleCount(count: Int): String = if (count == 1) "Just you" else "$count people"
 
+/** Comes from the id, so a shared group has the same colour for everyone in it, here and on the website. */
+private val GroupColors =
+    listOf(0xFF0E8F73, 0xFFE0562A, 0xFF4F5BD5, 0xFFB83B7E, 0xFF2479C7, 0xFFB7791F).map { Color(it) }
+
+@Composable
+fun GroupBadge(group: Group, size: Dp) {
+    IconTile(
+        icon = groupTypeIcon(group.groupType),
+        size = size,
+        tint = Color.White,
+        background = GroupColors[group.id.sumOf { it.code } % GroupColors.size],
+    )
+}
+
+@Composable
+private fun BigGroupRow(
+    summary: GroupSummary,
+    currentUserId: String?,
+    usersById: Map<String, User>,
+    onClick: () -> Unit,
+) {
+    val balances = summary.yourBalancesByCurrency
+    val net = balances.singleOrNull()?.amountMinor ?: summary.yourConvertedNetMinor
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .semantics(mergeDescendants = true) {}
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        GroupBadge(summary.group, size = 64.dp)
+        Column(Modifier.weight(1f).align(Alignment.CenterVertically)) {
+            Text(
+                text = summary.group.name,
+                style = MaterialTheme.typography.titleLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = when {
+                    balances.isEmpty() -> if (summary.expenseCount == 0) "No expenses yet" else "Settled up"
+                    else -> {
+                        val currency = balances.singleOrNull()?.currency ?: summary.displayCurrency
+                        (if (net < 0L) "You owe " else "You are owed ") + (if (balances.size > 1) "≈ " else "") +
+                            MoneyFormatter.format(net, currency, absolute = true)
+                    }
+                },
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold).tabular,
+                color = if (balances.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else balanceColor(net),
+            )
+            summary.yourDebts.take(DEBTS_SHOWN).forEach { DebtLine(it, currentUserId, usersById) }
+            val more = summary.yourDebts.size - DEBTS_SHOWN
+            if (more > 0) Aside("and $more more")
+            if (summary.group.isArchived) Aside("Archived")
+        }
+    }
+}
+
+@Composable
+private fun Aside(text: String) =
+    Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+/** "Alex owes you ₹500.00", from your side of it. */
+@Composable
+internal fun DebtLine(debt: DebtEdge, currentUserId: String?, usersById: Map<String, User>) {
+    val isOwed = debt.toUserId == currentUserId
+    val other = nameOf(if (isOwed) debt.fromUserId else debt.toUserId, currentUserId, usersById).substringBefore(' ')
+    val color = balanceColor(if (isOwed) 1L else -1L)
+    Text(
+        text = buildAnnotatedString {
+            append(if (isOwed) "$other owes you " else "You owe $other ")
+            withStyle(SpanStyle(color = color, fontWeight = FontWeight.SemiBold)) {
+                append(MoneyFormatter.format(debt.amountMinor, debt.currency))
+            }
+        },
+        style = MaterialTheme.typography.bodyMedium.tabular,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
 @Composable
 fun GroupRow(
     summary: GroupSummary,
@@ -195,7 +343,7 @@ fun GroupRow(
         ).joinToString(" · "),
         onClick = onClick,
         modifier = modifier,
-        leading = { IconTile(groupTypeIcon(summary.group.groupType), size = 44.dp) },
+        leading = { GroupBadge(summary.group, size = 44.dp) },
         trailing = {
             RowBalance(
                 balances = summary.yourBalancesByCurrency,

@@ -13,7 +13,6 @@ import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
@@ -65,7 +64,6 @@ import com.splitwiseclone.ui.friends.FriendDetailScreen
 import com.splitwiseclone.ui.friends.FriendsListScreen
 import com.splitwiseclone.ui.groups.GroupDetailScreen
 import com.splitwiseclone.ui.groups.GroupsListScreen
-import com.splitwiseclone.ui.home.HomeScreen
 import com.splitwiseclone.ui.insights.InsightsScreen
 import com.splitwiseclone.ui.insights.SearchScreen
 import com.splitwiseclone.ui.plan.BudgetsScreen
@@ -83,9 +81,6 @@ import kotlinx.serialization.Serializable
  * so [SettleUp.amountMinor] uses `0L` as the unset sentinel.
  */
 sealed interface SplitwiseRoute {
-    @Serializable
-    data object Home : SplitwiseRoute
-
     @Serializable
     data object Groups : SplitwiseRoute
 
@@ -154,7 +149,6 @@ private data class Tab(
 )
 
 private val tabs = listOf(
-    Tab(SplitwiseRoute.Home, "Home", Icons.Default.Home),
     Tab(SplitwiseRoute.Groups, "Groups", Icons.Default.Groups),
     Tab(SplitwiseRoute.Friends, "Friends", Icons.Default.People),
     Tab(SplitwiseRoute.Activity, "Activity", Icons.Default.History, offersAddExpense = false),
@@ -200,7 +194,7 @@ fun SplitwiseNavHost(
 
     LaunchedEffect(invitation) {
         if (invitation != null) {
-            // When the link is what started the app, Home has to be there first.
+            // When the link is what started the app, Groups has to be there first.
             navController.currentBackStackEntryFlow.first()
             navController.navigate(SplitwiseRoute.JoinGroup(invitation))
             onInvitationOpened()
@@ -225,6 +219,7 @@ fun SplitwiseNavHost(
                             label = { TabLabel(tab.label) },
                             colors = NavigationBarItemDefaults.colors(
                                 selectedIconColor = MaterialTheme.colorScheme.onPrimary,
+                                selectedTextColor = MaterialTheme.colorScheme.primary,
                                 indicatorColor = MaterialTheme.colorScheme.primary,
                             ),
                         )
@@ -255,6 +250,7 @@ fun SplitwiseNavHost(
                             label = { TabLabel(tab.label) },
                             colors = NavigationRailItemDefaults.colors(
                                 selectedIconColor = MaterialTheme.colorScheme.onPrimary,
+                                selectedTextColor = MaterialTheme.colorScheme.primary,
                                 indicatorColor = MaterialTheme.colorScheme.primary,
                             ),
                         )
@@ -281,7 +277,7 @@ fun SplitwiseNavHost(
     }
 }
 
-/** Five labels share the width, so they stop growing before they would be cut off. */
+/** Four labels share the width, so they stop growing before they would be cut off. */
 @Composable
 private fun TabLabel(text: String) {
     val density = LocalDensity.current
@@ -308,36 +304,21 @@ private fun AppRoutes(
 
     NavHost(
         navController = navController,
-        startDestination = SplitwiseRoute.Home,
+        startDestination = SplitwiseRoute.Groups,
         modifier = modifier,
         enterTransition = { fadeIn() },
         exitTransition = { fadeOut() },
     ) {
-        composable<SplitwiseRoute.Home> {
-            HomeScreen(
-                container = container,
-                refreshVersion = refreshVersion,
-                onQuickAdd = { text -> navController.navigate(SplitwiseRoute.AddEditExpense(quickText = text)) },
-                onOpenFriend = openFriend,
-                onOpenFriends = { navController.openTab(SplitwiseRoute.Friends) },
-                onOpenGroups = { navController.openTab(SplitwiseRoute.Groups) },
-                onJoinGroup = { navController.navigate(SplitwiseRoute.JoinGroup()) },
-                onOpenExpense = openExpense,
-                onOpenActivity = { navController.openTab(SplitwiseRoute.Activity) },
-                onOpenBudgets = { navController.navigate(SplitwiseRoute.Budgets) },
-                onOpenRecurring = { navController.navigate(SplitwiseRoute.Recurring) },
-                onOpenInsights = openInsights,
-                onOpenSearch = openSearch,
-                onDataChanged = notifyDataChanged,
-            )
-        }
-
         composable<SplitwiseRoute.Groups> {
             GroupsListScreen(
                 container = container,
                 refreshVersion = refreshVersion,
                 onOpenGroup = openGroup,
                 onJoinGroup = { navController.navigate(SplitwiseRoute.JoinGroup()) },
+                onQuickAdd = { text -> navController.navigate(SplitwiseRoute.AddEditExpense(quickText = text)) },
+                onOpenFriends = { navController.openTab(SplitwiseRoute.Friends) },
+                onOpenRecurring = { navController.navigate(SplitwiseRoute.Recurring) },
+                onOpenInsights = openInsights,
                 onOpenSearch = openSearch,
                 onDataChanged = notifyDataChanged,
             )

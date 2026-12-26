@@ -463,7 +463,32 @@ data class GroupSummary(
     @SerialName("your_converted_net_minor") val yourConvertedNetMinor: Long = 0,
     @SerialName("display_currency") val displayCurrency: String = "USD",
     @SerialName("expense_count") val expenseCount: Int = 0,
+    /** Who owes you and whom you owe here, largest first. */
+    @SerialName("your_debts") val yourDebts: List<DebtEdge> = emptyList(),
 )
+
+/** One currency of a group, over a month or since the start. */
+@Serializable
+data class GroupTotals(
+    val currency: String,
+    @SerialName("spent_minor") val spentMinor: Long,
+    @SerialName("you_paid_minor") val youPaidMinor: Long,
+    @SerialName("your_share_minor") val yourShareMinor: Long,
+    @SerialName("payments_made_minor") val paymentsMadeMinor: Long,
+    @SerialName("payments_received_minor") val paymentsReceivedMinor: Long,
+    @SerialName("balance_change_minor") val balanceChangeMinor: Long,
+    val members: List<MemberTotals>,
+)
+
+@Serializable
+data class MemberTotals(
+    @SerialName("user_id") val userId: String,
+    @SerialName("paid_minor") val paidMinor: Long,
+    @SerialName("share_minor") val shareMinor: Long,
+)
+
+@Serializable
+data class GroupTotalsRequest(val id: String, val month: String? = null)
 
 @Serializable
 data class FriendDetail(

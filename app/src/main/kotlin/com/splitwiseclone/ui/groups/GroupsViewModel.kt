@@ -9,12 +9,15 @@ import com.splitwiseclone.bridge.CurrencyInfo
 import com.splitwiseclone.bridge.FriendSummary
 import com.splitwiseclone.bridge.GroupDetail
 import com.splitwiseclone.bridge.GroupSummary
+import com.splitwiseclone.bridge.GroupTotals
 import com.splitwiseclone.bridge.GroupType
+import com.splitwiseclone.bridge.RecurringRule
 import com.splitwiseclone.bridge.SplitMode
 import com.splitwiseclone.bridge.SplitwiseEngine
 import com.splitwiseclone.bridge.UpdateGroupRequest
 import com.splitwiseclone.bridge.User
 import com.splitwiseclone.bridge.findOrAddPerson
+import java.time.LocalDate
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -24,16 +27,26 @@ import kotlinx.coroutines.launch
 data class GroupsListUiState(
     val isLoading: Boolean = true,
     val isBusy: Boolean = false,
-    val includeArchived: Boolean = false,
+    val showArchived: Boolean = false,
     val currentUser: User? = null,
     val defaultCurrency: String = "INR",
     val balances: BalancesSummary? = null,
+    /** Archived ones too. */
     val groups: List<GroupSummary> = emptyList(),
     val friends: List<FriendSummary> = emptyList(),
     val currencies: List<CurrencyInfo> = emptyList(),
+    val upcoming: List<RecurringRule> = emptyList(),
+    val quickText: String = "",
     val errorMessage: String? = null,
     val statusMessage: String? = null,
-)
+) {
+    val isBrandNew: Boolean get() = !isLoading && friends.isEmpty() && groups.isEmpty()
+
+    /** Groups with something to settle come first. */
+    val shownGroups: List<GroupSummary>
+        get() = groups.filter { showArchived || !it.group.isArchived }
+            .sortedWith(compareBy({ it.group.isArchived }, { it.yourBalancesByCurrency.isEmpty() }))
+}
 
 class GroupsListViewModel(
     private val engine: SplitwiseEngine,
@@ -51,9 +64,12 @@ class GroupsListViewModel(
             if (showLoading) {
                 _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             }
+            val today = LocalDate.now()
+            // Add any bills that came due first, so the balances below include them.
+            engine.generateDueRecurring(today.toString())
             val bootstrapResult = engine.getBootstrap()
-            val includeArchived = _uiState.value.includeArchived
-            val groupsResult = engine.listGroups(includeArchived = includeArchived)
+            val groupsResult = engine.listGroups(includeArchived = true)
+            val rules = engine.listRecurring()
 
             val error = bootstrapResult.exceptionOrNull()?.message
                 ?: groupsResult.exceptionOrNull()?.message
@@ -70,16 +86,35 @@ class GroupsListViewModel(
                     friends = bootstrap?.friends ?: current.friends,
                     currencies = bootstrap?.currencies ?: current.currencies,
                     groups = groups,
+                    upcoming = rules.getOrDefault(current.upcoming)
+                        .filter { it.active && it.nextDueDate <= today.plusDays(31).toString() }
+                        .sortedBy { it.nextDueDate },
                     errorMessage = error,
                 )
             }
         }
     }
 
-    fun toggleIncludeArchived() {
-        val next = !_uiState.value.includeArchived
-        _uiState.update { it.copy(includeArchived = next) }
-        refresh(showLoading = false)
+    fun toggleShowArchived() {
+        _uiState.update { it.copy(showArchived = !it.showArchived) }
+    }
+
+    fun updateQuickText(text: String) {
+        _uiState.update { it.copy(quickText = text) }
+    }
+
+    fun loadSampleData(onLoaded: () -> Unit) {
+        viewModelScope.launch {
+            engine.loadSampleData().fold(
+                onSuccess = {
+                    refresh()
+                    onLoaded()
+                },
+                onFailure = { err ->
+                    _uiState.update { it.copy(errorMessage = err.message ?: "Could not load the sample data.") }
+                },
+            )
+        }
     }
 
     fun createGroup(
@@ -168,6 +203,9 @@ data class GroupDetailUiState(
     val detail: GroupDetail? = null,
     val allFriends: List<FriendSummary> = emptyList(),
     val currencies: List<CurrencyInfo> = emptyList(),
+    /** The month the totals are for, as `YYYY-MM`, or null for all of them. */
+    val totalsMonth: String? = null,
+    val totals: List<GroupTotals> = emptyList(),
     val errorMessage: String? = null,
     val statusMessage: String? = null,
     val isDeleted: Boolean = false,
@@ -192,6 +230,7 @@ class GroupDetailViewModel(
             }
             val bootstrapResult = engine.getBootstrap()
             val detailResult = engine.getGroupDetail(groupId)
+            val totals = engine.getGroupTotals(groupId, _uiState.value.totalsMonth)
             val error = detailResult.exceptionOrNull()?.message
                 ?: bootstrapResult.exceptionOrNull()?.message
             val bootstrap = bootstrapResult.getOrNull()
@@ -202,8 +241,17 @@ class GroupDetailViewModel(
                     allFriends = bootstrap?.friends ?: current.allFriends,
                     currencies = bootstrap?.currencies ?: current.currencies,
                     detail = detailResult.getOrNull() ?: current.detail,
+                    totals = totals.getOrDefault(current.totals),
                     errorMessage = error,
                 )
+            }
+        }
+    }
+
+    fun showTotalsFor(month: String?) {
+        viewModelScope.launch {
+            engine.getGroupTotals(groupId, month).onSuccess { totals ->
+                _uiState.update { it.copy(totalsMonth = month, totals = totals) }
             }
         }
     }

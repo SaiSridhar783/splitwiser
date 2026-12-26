@@ -30,6 +30,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.heading
@@ -190,6 +192,18 @@ fun IconTile(
     ) {
         Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(size * 0.5f))
     }
+}
+
+/** Icon on a tile lightly tinted with [color]. */
+@Composable
+fun TintedTile(icon: ImageVector, color: Color, modifier: Modifier = Modifier, size: Dp = 40.dp) {
+    IconTile(
+        icon = icon,
+        modifier = modifier,
+        size = size,
+        tint = lerp(color, MaterialTheme.colorScheme.onSurface, 0.25f),
+        background = color.copy(alpha = 0.16f).compositeOver(MaterialTheme.colorScheme.surfaceContainerLow),
+    )
 }
 
 /** Heading above a group of rows, with an optional action on the right. */

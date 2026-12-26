@@ -18,7 +18,7 @@ own phones. iPhones use the website, added to the Home Screen.
 | `app/src/main/kotlin/com/splitwiseclone/bridge/` | Kotlin side of the contract: DTOs, `SplitwiseEngine`, `RustJniEngine`. |
 | `app/.../cloud/` | Shared groups: `GroupSync` carries records between the engine and `GroupCloud` (Firestore, Google sign-in). |
 | `firestore.rules` | Who may read and write online. Has to be published by hand in the Firebase console. |
-| `app/.../ui/<area>/` | One package per area: `share`, `home`, `groups`, `friends`, `expenses`, `settle`, `plan` (budgets, recurring), `insights`, `activity`, `settings`. Screen and view model side by side. |
+| `app/.../ui/<area>/` | One package per area: `share`, `groups` (the first screen), `friends`, `expenses`, `settle`, `plan` (budgets, recurring), `insights`, `activity`, `settings`. Screen and view model side by side. |
 | `app/.../ui/components/` | Shared building blocks. Look here before writing a new one. |
 | `app/.../ui/theme/` | Colours, type, shapes. |
 | `app/.../platform/` | Android services: app lock, sharing, payments, receipts, reminders. |
@@ -55,8 +55,12 @@ own phones. iPhones use the website, added to the Home Screen.
 - The things people do every time are open on the page and take one tap. No accordions. Only what most
   expenses do without (repeats, a note, a receipt) waits behind a chip.
 - After saving, people return to where they were, with a short message that can take them to the result.
-- Colour means direction of money: green is coming to you, coral is what you owe. Everything else is
-  neutral ink. Do not use green or coral for decoration, buttons or categories.
+- The app opens on Groups: the overall balance, quick add, then every group in a large row with who owes
+  whom. There is no separate Home.
+- Amounts are green when the money comes to you and orange when you owe it. Buttons and selected choices use
+  the brand green; only settling up is orange. Groups and categories have colours of their own: a group's
+  comes from its id (`groupColor`, `GroupBadge`), so it is the same for everyone. Keep the lists in
+  `web/src/icons.tsx` and the Android `CategoryBadge.kt` and `GroupsListScreen.kt` the same.
 - Direction is always written in words as well ("owes you", "you owe"), never colour alone.
 - `SplitBar` shows one amount divided between people in their own avatar colours, always next to a
   list of the same people.

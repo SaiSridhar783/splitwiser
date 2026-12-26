@@ -3,9 +3,8 @@ package com.splitwiseclone.ui.theme
 import androidx.compose.ui.graphics.Color
 
 /*
- * Colour carries one meaning in this app: which way money flows.
- * Mint/green is money coming to you, coral is money you owe. Everything else is neutral ink,
- * except the Home balance panel, which uses the logo's deep emerald.
+ * Amounts are green when the money comes to you and orange when you owe it. Buttons and choices use
+ * the brand green, and settling up is orange. Groups and categories have colours of their own.
  */
 
 val BrandEmerald = Color(0xFF0A4A3C)
@@ -25,6 +24,7 @@ val LightOwed = Color(0xFF0A7A62)
 val LightOwedFill = Color(0xFFDDF3EC)
 val LightOwe = Color(0xFFBF3D12)
 val LightOweFill = Color(0xFFFCE6DD)
+val LightSettle = Color(0xFFC8430F)
 val LightWarning = Color(0xFF9A5B00)
 val LightError = Color(0xFFB3261E)
 
@@ -41,5 +41,7 @@ val DarkOwed = Color(0xFF55D6B4)
 val DarkOwedFill = Color(0xFF11382F)
 val DarkOwe = Color(0xFFFF9672)
 val DarkOweFill = Color(0xFF472114)
+val DarkSettle = Color(0xFFFF9672)
+val DarkOnSettle = Color(0xFF2B0F04)
 val DarkWarning = Color(0xFFF2B84B)
 val DarkError = Color(0xFFFFB4AB)

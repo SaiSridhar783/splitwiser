@@ -34,6 +34,9 @@ interface SplitwiseEngine {
     // Groups
     suspend fun listGroups(includeArchived: Boolean = false): Result<List<GroupSummary>>
     suspend fun getGroupDetail(id: String): Result<GroupDetail>
+
+    /** [month] is `YYYY-MM`; null means since the start. */
+    suspend fun getGroupTotals(id: String, month: String?): Result<List<GroupTotals>>
     suspend fun createGroup(request: CreateGroupRequest): Result<Group>
     suspend fun updateGroup(request: UpdateGroupRequest): Result<Group>
     suspend fun archiveGroup(id: String, archived: Boolean): Result<Group>

@@ -310,9 +310,26 @@ For friend balances (relative to current user): positive `net_minor` = friend ow
   "your_balances_by_currency": [{ "currency": "USD", "amount_minor": 2500 }],
   "your_converted_net_minor": 2500,
   "display_currency": "USD",
-  "expense_count": 4
+  "expense_count": 4,
+  "your_debts": [DebtEdge]
 }
 ```
+`your_debts` holds the debts you are part of, largest first, simplified if the group is.
+
+### `GroupTotals`
+```json
+{
+  "currency": "INR",
+  "spent_minor": 130000,
+  "you_paid_minor": 100000,
+  "your_share_minor": 65000,
+  "payments_made_minor": 0,
+  "payments_received_minor": 20000,
+  "balance_change_minor": 15000,
+  "members": [{ "user_id": "u_self", "paid_minor": 100000, "share_minor": 65000 }]
+}
+```
+`balance_change_minor` is paid - share + payments made - payments received.
 
 ### `GroupDetail`
 ```json
@@ -515,6 +532,7 @@ Rules the engine keeps:
 | `remove_friend` | `{ id }` | `DeleteAck` |
 | `list_groups` | `{ include_archived?: bool }` | `Vec<GroupSummary>` |
 | `get_group_detail` | `{ id }` | `GroupDetail` |
+| `get_group_totals` | `{ id, month?: "YYYY-MM" }` | `Vec<GroupTotals>`, one per currency; everything since the start without `month` |
 | `create_group` | `{ name, group_type, member_ids, simplify_debts?: bool, default_split_mode?: SplitMode, default_currency?: String }` | `Group` |
 | `update_group` | `{ id, name?, group_type?, simplify_debts?, default_split_mode?, default_currency? }` | `Group` |
 | `archive_group` | `{ id, archived: bool }` | `Group` |

@@ -30,9 +30,12 @@ data class SplitwiseExtendedColors(
     val oweColor: Color,
     val oweContainer: Color,
     val settledColor: Color,
+    /** The button for paying what is owed. */
+    val settleContainer: Color,
+    val onSettleContainer: Color,
     val warningColor: Color,
     val hairline: Color,
-    /** Second series in a two-series chart; the first uses ink. */
+    /** Second series in a two-series chart; the first uses the brand green. */
     val chartSecondary: Color,
 )
 
@@ -42,6 +45,8 @@ private val LightExtendedColors = SplitwiseExtendedColors(
     oweColor = LightOwe,
     oweContainer = LightOweFill,
     settledColor = LightInkMuted,
+    settleContainer = LightSettle,
+    onSettleContainer = Color.White,
     warningColor = LightWarning,
     hairline = LightHairline,
     chartSecondary = LightInkFaint,
@@ -53,6 +58,8 @@ private val DarkExtendedColors = SplitwiseExtendedColors(
     oweColor = DarkOwe,
     oweContainer = DarkOweFill,
     settledColor = DarkInkMuted,
+    settleContainer = DarkSettle,
+    onSettleContainer = DarkOnSettle,
     warningColor = DarkWarning,
     hairline = DarkHairline,
     chartSecondary = DarkInkFaint,
@@ -61,7 +68,7 @@ private val DarkExtendedColors = SplitwiseExtendedColors(
 val LocalSplitwiseColors = staticCompositionLocalOf { LightExtendedColors }
 
 private val LightColorScheme: ColorScheme = lightColorScheme(
-    primary = LightInk,
+    primary = LightOwed,
     onPrimary = Color.White,
     primaryContainer = LightFillStrong,
     onPrimaryContainer = LightInk,
@@ -94,7 +101,7 @@ private val LightColorScheme: ColorScheme = lightColorScheme(
 )
 
 private val DarkColorScheme: ColorScheme = darkColorScheme(
-    primary = DarkInk,
+    primary = DarkOwed,
     onPrimary = DarkCanvas,
     primaryContainer = DarkFillStrong,
     onPrimaryContainer = DarkInk,

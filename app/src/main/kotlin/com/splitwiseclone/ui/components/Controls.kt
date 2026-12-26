@@ -20,6 +20,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -40,6 +41,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.splitwiseclone.ui.theme.SplitwiseTheme
 
 /** Title bar for every screen. Tabs get the large title; screens you open get a back arrow. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -151,7 +153,17 @@ fun PrimaryButton(
     icon: ImageVector? = null,
     enabled: Boolean = true,
 ) {
-    AppButton(text, onClick, modifier, icon, enabled, primary = true)
+    AppButton(text, onClick, modifier, icon, enabled, ButtonDefaults.buttonColors())
+}
+
+/** Orange: for paying what is owed. */
+@Composable
+fun SettleButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null) {
+    val colors = ButtonDefaults.buttonColors(
+        containerColor = SplitwiseTheme.colors.settleContainer,
+        contentColor = SplitwiseTheme.colors.onSettleContainer,
+    )
+    AppButton(text, onClick, modifier, icon, enabled = true, colors = colors)
 }
 
 @Composable
@@ -162,7 +174,11 @@ fun SecondaryButton(
     icon: ImageVector? = null,
     enabled: Boolean = true,
 ) {
-    AppButton(text, onClick, modifier, icon, enabled, primary = false)
+    val colors = ButtonDefaults.buttonColors(
+        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+    )
+    AppButton(text, onClick, modifier, icon, enabled, colors)
 }
 
 @Composable
@@ -172,16 +188,8 @@ private fun AppButton(
     modifier: Modifier,
     icon: ImageVector?,
     enabled: Boolean,
-    primary: Boolean,
+    colors: ButtonColors,
 ) {
-    val colors = if (primary) {
-        ButtonDefaults.buttonColors()
-    } else {
-        ButtonDefaults.buttonColors(
-            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-        )
-    }
     Button(
         onClick = onClick,
         modifier = modifier.height(48.dp),

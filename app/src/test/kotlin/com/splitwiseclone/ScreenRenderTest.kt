@@ -175,8 +175,8 @@ class ScreenRenderTest {
     private fun tabs(theme: ThemeMode, prefix: String) {
         launch(theme)
         compose.onNodeWithText("Overall, you are owed").assertIsDisplayed()
-        shoot("$prefix-home")
-        listOf("Groups", "Friends", "Activity", "Account").forEach { tab ->
+        shoot("$prefix-groups")
+        listOf("Friends", "Activity", "Account").forEach { tab ->
             tapText(tab)
             shoot("$prefix-${tab.lowercase()}")
         }
@@ -224,21 +224,17 @@ class ScreenRenderTest {
         launch(sampleData = false)
         compose.onNodeWithText("Split your first bill").assertIsDisplayed()
         shoot("first-run-home")
-        tapText("Groups")
-        shoot("first-run-groups")
-        tapText("Home")
+        shootFormDialog("first-run-new-group", compose.onNodeWithText("Create a group"))
         tapText("Look around with sample data")
         compose.onNodeWithText("Overall, you are owed").assertIsDisplayed()
     }
 
     @Test
     fun aNewGroupAndExpenseWorkWithoutAnyFriends() {
-        launch(sampleData = false)
         val group = runBlocking {
             engine.createGroup(CreateGroupRequest("Flat", GroupType.HOME, listOf("u_self"))).getOrThrow()
         }
-        tapText("Groups")
-        shootFormDialog("first-run-new-group", compose.onNodeWithContentDescription("Create a group"))
+        launch(sampleData = false)
         tapText(group.name)
         shoot("first-run-group")
         shootFormDialog("first-run-group-people", compose.onNodeWithText("Add people"))
@@ -355,6 +351,11 @@ class ScreenRenderTest {
         tapText("Balances")
         compose.onNodeWithText("Payments to make").assertIsDisplayed()
         shoot("light-group-balances")
+        tapText("Totals")
+        compose.onNodeWithText("Total group spending").assertIsDisplayed()
+        compose.onNodeWithText("+₹3,292.86").assertIsDisplayed()
+        shoot("light-group-totals")
+        tapText("December")
         tapIcon("More group options")
         shootFormDialog("light-group-edit", compose.onNodeWithText("Edit group"))
     }

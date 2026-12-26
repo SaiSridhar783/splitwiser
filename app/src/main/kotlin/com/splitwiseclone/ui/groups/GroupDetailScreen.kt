@@ -1,10 +1,9 @@
 package com.splitwiseclone.ui.groups
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.rememberScrollState
@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -54,6 +55,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -63,6 +66,7 @@ import com.splitwiseclone.bridge.DebtEdge
 import com.splitwiseclone.bridge.Expense
 import com.splitwiseclone.bridge.FriendSummary
 import com.splitwiseclone.bridge.GroupDetail
+import com.splitwiseclone.bridge.GroupTotals
 import com.splitwiseclone.bridge.MoneyFormatter
 import com.splitwiseclone.bridge.Settlement
 import com.splitwiseclone.bridge.User
@@ -71,20 +75,24 @@ import com.splitwiseclone.ui.components.AppTopBar
 import com.splitwiseclone.ui.components.AvatarCircle
 import com.splitwiseclone.ui.components.BalancesColumn
 import com.splitwiseclone.ui.components.BusyIndicator
+import com.splitwiseclone.ui.components.ChipRow
 import com.splitwiseclone.ui.components.ChoiceChip
 import com.splitwiseclone.ui.components.ConfirmDeleteDialog
 import com.splitwiseclone.ui.components.EmptyStateView
 import com.splitwiseclone.ui.components.ErrorBanner
 import com.splitwiseclone.ui.components.IconTile
-import com.splitwiseclone.ui.components.LegendItem
 import com.splitwiseclone.ui.components.ListCard
 import com.splitwiseclone.ui.components.ListRow
 import com.splitwiseclone.ui.components.PrimaryButton
+import com.splitwiseclone.ui.components.RowChevron
+import com.splitwiseclone.ui.components.RowDivider
 import com.splitwiseclone.ui.components.SecondaryButton
 import com.splitwiseclone.ui.components.SectionHeader
+import com.splitwiseclone.ui.components.SettleButton
 import com.splitwiseclone.ui.components.SplitBar
 import com.splitwiseclone.ui.components.SplitPart
 import com.splitwiseclone.ui.components.SwitchRow
+import com.splitwiseclone.ui.components.balanceColor
 import com.splitwiseclone.ui.components.cardItems
 import com.splitwiseclone.ui.components.monthTitle
 import com.splitwiseclone.ui.components.personColor
@@ -93,6 +101,8 @@ import com.splitwiseclone.ui.expenses.SettlementRow
 import com.splitwiseclone.ui.expenses.nameOf
 import com.splitwiseclone.ui.share.SharingCard
 import com.splitwiseclone.ui.theme.SplitwiseTheme
+import com.splitwiseclone.ui.theme.tabular
+import java.time.LocalDate
 
 /** Expenses and payments in one list, newest first. */
 private sealed interface Entry {
@@ -113,7 +123,9 @@ private sealed interface Entry {
     }
 }
 
-private enum class GroupTab(val label: String) { EXPENSES("Expenses"), BALANCES("Balances") }
+private enum class GroupTab(val label: String) { EXPENSES("Expenses"), BALANCES("Balances"), TOTALS("Totals") }
+
+private const val DEBTS_SHOWN = 4
 
 @Composable
 fun GroupDetailScreen(
@@ -224,6 +236,8 @@ fun GroupDetailScreen(
                     GroupSummaryCard(
                         detail = detail,
                         currentUserId = currentUserId,
+                        usersById = usersById,
+                        onSeeAll = { tab = GroupTab.BALANCES },
                         onAddPeople = { showMembersDialog = true },
                         onSettleUp = { onSettleUp(groupId, null, null, null, detail.group.defaultCurrency) },
                         onShare = {
@@ -267,6 +281,15 @@ fun GroupDetailScreen(
                         },
                         onToggleSimplify = { vm.toggleSimplifyDebts(it, onDataChanged) },
                         onManageMembers = { showMembersDialog = true },
+                    )
+                    GroupTab.TOTALS -> totals(
+                        detail = detail,
+                        totals = state.totals,
+                        month = state.totalsMonth,
+                        currentUserId = currentUserId,
+                        usersById = usersById,
+                        onSelectMonth = vm::showTotalsFor,
+                        onOpenCharts = { onOpenInsights(groupId) },
                     )
                 }
             }
@@ -389,75 +412,48 @@ private fun GroupMenu(
     }
 }
 
-/** Your position, then the group's total divided by who paid for it. */
-@OptIn(ExperimentalLayoutApi::class)
+/** Your position, and with whom. */
 @Composable
 private fun GroupSummaryCard(
     detail: GroupDetail,
     currentUserId: String?,
+    usersById: Map<String, User>,
     onSettleUp: () -> Unit,
     onShare: () -> Unit,
     onAddPeople: () -> Unit,
+    onSeeAll: () -> Unit,
 ) {
-    val yours = detail.memberBalances
-        .filter { it.userId == currentUserId }
-        .map { CurrencyAmount(it.currency, it.netMinor) }
-    // Amounts in different currencies cannot share one bar, so it shows the biggest one.
-    val mainTotal = detail.totalSpentByCurrency.maxByOrNull { total ->
-        detail.expenses.count { !it.isDeleted && it.currency == total.currency }
-    }
-
+    val debts = detail.activeDebts.filter { it.fromUserId == currentUserId || it.toUserId == currentUserId }
+        .sortedByDescending { it.amountMinor }
     ListCard {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 20.dp)) {
-            BalancesColumn(
-                balances = yours,
-                fallbackCurrency = detail.displayCurrency,
-                labelPositive = "you get back",
-                labelNegative = "you owe",
-                labelZero = "You are settled up here",
-                amountStyle = MaterialTheme.typography.displaySmall,
-                horizontalAlignment = Alignment.Start,
-            )
-            if (mainTotal != null) {
-                val payers = detail.members.mapNotNull { member ->
-                    val paid = detail.memberBalances
-                        .filter { it.userId == member.id && it.currency == mainTotal.currency }
-                        .sumOf { it.paidMinor }
-                    if (paid > 0L) member to paid else null
-                }.sortedByDescending { it.second }
-
-                Spacer(Modifier.height(18.dp))
-                Text(
-                    text = detail.totalSpentByCurrency.joinToString(" + ") {
-                        MoneyFormatter.format(it.amountMinor, it.currency)
-                    } + " spent by " + peopleCount(detail.members.size).lowercase(),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                GroupBadge(detail.group, size = 64.dp)
+                Spacer(Modifier.width(16.dp))
+                BalancesColumn(
+                    balances = detail.memberBalances.filter { it.userId == currentUserId }
+                        .map { CurrencyAmount(it.currency, it.netMinor) },
+                    fallbackCurrency = detail.displayCurrency,
+                    labelPositive = "you are owed",
+                    labelNegative = "you owe",
+                    labelZero = "You are settled up here",
+                    amountStyle = MaterialTheme.typography.displaySmall,
+                    horizontalAlignment = Alignment.Start,
                 )
-                Spacer(Modifier.height(10.dp))
-                SplitBar(
-                    parts = payers.map { (member, paid) ->
-                        SplitPart(member.id, paid, personColor(member.avatarColor))
-                    },
-                    description = "Who paid: " + payers.joinToString { (member, paid) ->
-                        "${member.name} ${MoneyFormatter.format(paid, mainTotal.currency)}"
-                    },
-                )
-                Spacer(Modifier.height(10.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    payers.forEach { (member, paid) ->
-                        val name = if (member.id == currentUserId) "You" else member.name.substringBefore(' ')
-                        LegendItem(
-                            label = "$name paid ${MoneyFormatter.format(paid, mainTotal.currency)}",
-                            color = personColor(member.avatarColor),
-                        )
-                    }
+            }
+            if (debts.isNotEmpty()) {
+                Spacer(Modifier.height(14.dp))
+                debts.take(DEBTS_SHOWN).forEach { DebtLine(it, currentUserId, usersById) }
+                if (debts.size > DEBTS_SHOWN) {
+                    Text(
+                        text = "and ${debts.size - DEBTS_SHOWN} more",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.clickable(onClick = onSeeAll).padding(vertical = 4.dp),
+                    )
                 }
             }
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(18.dp))
             if (detail.members.size < 2) {
                 Text(
                     text = "It is only you in here so far.",
@@ -474,20 +470,139 @@ private fun GroupSummaryCard(
                 return@Column
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                PrimaryButton(
-                    text = "Settle up",
-                    icon = Icons.Default.Payments,
-                    onClick = onSettleUp,
-                    modifier = Modifier.weight(1f),
-                )
-                SecondaryButton(
-                    text = "Share",
-                    icon = Icons.Default.Share,
-                    onClick = onShare,
-                    modifier = Modifier.weight(1f),
+                SettleButton("Settle up", onSettleUp, Modifier.weight(1f), Icons.Default.Payments)
+                SecondaryButton("Share", onShare, Modifier.weight(1f), Icons.Default.Share)
+            }
+        }
+    }
+}
+
+/** What the group spent and your part in it, since the start or in one month. */
+private fun LazyListScope.totals(
+    detail: GroupDetail,
+    totals: List<GroupTotals>,
+    month: String?,
+    currentUserId: String?,
+    usersById: Map<String, User>,
+    onSelectMonth: (String?) -> Unit,
+    onOpenCharts: () -> Unit,
+) {
+    val months = (detail.expenses.map { it.date } + detail.settlements.map { it.date })
+        .map { it.take(7) }.distinct().sortedDescending()
+    if (months.isEmpty()) {
+        item(key = "no_totals") {
+            EmptyStateView(
+                icon = Icons.Default.BarChart,
+                title = "No totals yet",
+                subtitle = "They appear with the first expense.",
+            )
+        }
+        return
+    }
+    item(key = "months") {
+        ChipRow(Modifier.padding(vertical = 8.dp)) {
+            ChoiceChip("All time", selected = month == null, onClick = { onSelectMonth(null) })
+            val thisYear = LocalDate.now().year.toString()
+            months.forEach { entry ->
+                val title = monthTitle(entry)
+                ChoiceChip(
+                    label = if (entry.startsWith(thisYear)) title.substringBefore(' ') else title,
+                    selected = month == entry,
+                    onClick = { onSelectMonth(entry) },
                 )
             }
         }
+    }
+    totals.forEach { entry ->
+        item(key = "totals_${entry.currency}") {
+            CurrencyTotals(entry, currentUserId, usersById, Modifier.padding(bottom = 12.dp))
+        }
+    }
+    item(key = "charts") {
+        ListCard {
+            ListRow(
+                title = "Charts for this group",
+                onClick = onOpenCharts,
+                leading = { IconTile(Icons.Default.Insights) },
+                trailing = { RowChevron() },
+            )
+        }
+    }
+}
+
+@Composable
+private fun CurrencyTotals(
+    totals: GroupTotals,
+    currentUserId: String?,
+    usersById: Map<String, User>,
+    modifier: Modifier = Modifier,
+) {
+    val format = { minor: Long -> MoneyFormatter.format(minor, totals.currency, absolute = true) }
+    val payers = totals.members.filter { it.paidMinor > 0L }
+    val change = totals.balanceChangeMinor
+    ListCard(modifier) {
+        Column(Modifier.padding(16.dp)) {
+            Text(
+                text = "Total group spending",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(format(totals.spentMinor), style = MaterialTheme.typography.displaySmall.tabular)
+            Spacer(Modifier.height(12.dp))
+            SplitBar(
+                parts = payers.map { SplitPart(it.userId, it.paidMinor, personColor(usersById[it.userId]?.avatarColor)) },
+                description = "Who paid: " + payers.joinToString {
+                    "${nameOf(it.userId, currentUserId, usersById)} ${format(it.paidMinor)}"
+                },
+            )
+            Spacer(Modifier.height(12.dp))
+            TotalLine("You paid for", format(totals.youPaidMinor))
+            TotalLine("Your share", format(totals.yourShareMinor))
+            TotalLine("Payments you made", format(totals.paymentsMadeMinor))
+            TotalLine("Payments you received", format(totals.paymentsReceivedMinor))
+            TotalLine(
+                label = "Change in your balance",
+                amount = (if (change > 0L) "+" else if (change < 0L) "−" else "") + format(change),
+                color = if (change == 0L) null else balanceColor(change),
+            )
+        }
+        totals.members.forEach { member ->
+            RowDivider()
+            val user = usersById[member.userId]
+            ListRow(
+                title = nameOf(member.userId, currentUserId, usersById),
+                subtitle = "Share ${format(member.shareMinor)}",
+                leading = { AvatarCircle(user?.name.orEmpty(), user?.avatarColor) },
+                trailing = {
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(format(member.paidMinor), style = MaterialTheme.typography.titleSmall.tabular)
+                        Text(
+                            text = "paid",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                },
+            )
+        }
+    }
+}
+
+/** With a [color] it is the line that matters most, so it is also bolder. */
+@Composable
+private fun TotalLine(label: String, amount: String, color: Color? = null) {
+    Row(
+        modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.padding(vertical = 5.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        val style = if (color == null) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.titleMedium
+        Text(
+            text = label,
+            style = style,
+            color = if (color == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f),
+        )
+        Text(amount, style = MaterialTheme.typography.titleMedium.tabular, color = color ?: MaterialTheme.colorScheme.onSurface)
     }
 }
 
@@ -515,6 +630,7 @@ private fun LazyListScope.timeline(
         cardItems(inMonth, key = { it.id }) { entry ->
             when (entry) {
                 is Entry.Spent -> ExpenseRow(
+                    dated = true,
                     expense = entry.expense,
                     currentUserId = currentUserId,
                     usersById = usersById,
@@ -522,6 +638,7 @@ private fun LazyListScope.timeline(
                     onRestore = { onRestoreExpense(entry.id) },
                 )
                 is Entry.Paid -> SettlementRow(
+                    dated = true,
                     settlement = entry.settlement,
                     currentUserId = currentUserId,
                     usersById = usersById,

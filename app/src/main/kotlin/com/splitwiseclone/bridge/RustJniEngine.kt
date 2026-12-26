@@ -179,6 +179,14 @@ class RustJniEngine(
     override suspend fun getGroupDetail(id: String): Result<GroupDetail> =
         callPayload("get_group_detail", IdRequest(id), IdRequest.serializer(), GroupDetail.serializer())
 
+    override suspend fun getGroupTotals(id: String, month: String?): Result<List<GroupTotals>> =
+        callPayload(
+            "get_group_totals",
+            GroupTotalsRequest(id, month),
+            GroupTotalsRequest.serializer(),
+            ListSerializer(GroupTotals.serializer()),
+        )
+
     override suspend fun createGroup(request: CreateGroupRequest): Result<Group> =
         callPayload("create_group", request, CreateGroupRequest.serializer(), Group.serializer())
 
