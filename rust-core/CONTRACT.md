@@ -6,7 +6,9 @@ Crate: `splitwise-core` (`lib` name: `splitwise_core_engine`, Rust 2021, pure Ru
 
 - `pub fn execute_json(data_dir: &str, request_json: &str) -> String`
 - `pub fn engine_version() -> &'static str` (`"1.2.0"`)
-- Stateful API: `SplitwiseService::open(data_dir: impl Into<PathBuf>) -> Result<Self, EngineError>`
+- Stateful API: `SplitwiseService::open(data_dir: impl Into<PathBuf>) -> Result<Self, CoreError>`
+- Without files, as in the browser: `SplitwiseService::in_memory(state_json: Option<&str>)`. Save `state_json()` whenever `revision()` goes up.
+- `pub fn execute_in(service: &mut SplitwiseService, request_json: &str) -> String` runs a command on a service that is already open.
 
 ## Wire Envelopes
 
@@ -25,6 +27,8 @@ pub enum EngineCommand { ... }
 ```
 
 ### Error Codes
+`message` is shown to people as it is, for example `₹50.00 left to split` or `10% left to split`. Never put field names or minor units in it, and never match on its text: use `code`.
+
 - `invalid_json` — malformed JSON, unknown `cmd`, or payload schema mismatch
 - `invalid_input` — validation error (blank name, bad date, bad currency, non-positive amount, invalid FX rate)
 - `invalid_split` — payers != total, splits != total, percent != 10000 bp, invalid shares/adjustments/itemized receipt
@@ -550,7 +554,7 @@ Rules the engine keeps:
 | `shared_changes` | `{ group_id }` | `Vec<SharedRecord>` to send |
 | `mark_shared_pushed` | `{ group_id, records: [{ id, version }] }` | `{ changed: false }` |
 | `apply_shared_records` | `{ group_id, records, cursor_ms }` | `{ changed: bool }` |
-| `preview_shared_group` | `{ records }` | `SharedGroupPreview` (saves nothing) |
+| `preview_shared_group` | `{ records }` | `SharedGroupPreview` (saves nothing). `suggested_member_id` is the member you probably are, for example because your name matches |
 | `join_shared_group` | `{ code, records, member_id?, your_name?, cursor_ms }` | `Group` (`conflict` if it is already on this phone) |
 | `find_share_code` | `{ text }` | `{ code: string \| null }` |
 | `parse_quick_add` | `{ text, today_date }` | `QuickAddDraft` |
