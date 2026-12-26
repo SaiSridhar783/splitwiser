@@ -234,7 +234,7 @@ export interface ExportFile { filename: string; mime_type: string; content: stri
 
 export interface SharedRecord {
   id: string;
-  kind: "group" | "member" | "expense" | "settlement";
+  kind: "group" | "member" | "expense" | "settlement" | "person" | "rule" | "budget" | "profile";
   version: number;
   by: string;
   body: string;
@@ -245,6 +245,8 @@ export interface SharedGroupInfo {
   self_member_id: string;
   cursor_ms: number;
   joined_count: number;
+  /** The server knows this group, and that you are in it. */
+  online: boolean;
 }
 export interface SharedGroupPreview {
   group_id: string;

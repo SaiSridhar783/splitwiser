@@ -1,0 +1,177 @@
+/** The real firestore.rules and the real Firestore client, in Google's emulator: `bun run test:rules`. */
+import { beforeAll, beforeEach, expect, test } from "bun:test";
+import { initializeApp } from "firebase/app";
+import { connectAuthEmulator, getAuth, GoogleAuthProvider, signInAnonymously, signInWithCredential } from "firebase/auth";
+import {
+  collection, connectFirestoreEmulator, deleteDoc, doc, getDoc, getDocs, initializeFirestore, memoryLocalCache, serverTimestamp,
+  setDoc, updateDoc, writeBatch,
+} from "firebase/firestore";
+import { storeOf } from "../src/store.ts";
+import { type Cloud, NotAllowed, PERSONAL } from "../src/sync.ts";
+import type { SharedRecord } from "../src/types.ts";
+
+async function person(name: string, anonymous = false) {
+  const app = initializeApp({ projectId: "demo-splitwiser", apiKey: "none" }, name);
+  const auth = getAuth(app);
+  connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true });
+  const { user } = anonymous
+    ? await signInAnonymously(auth)
+    : await signInWithCredential(auth, GoogleAuthProvider.credential(JSON.stringify({ sub: name, email: `${name}@example.com`, email_verified: true })));
+  const db = initializeFirestore(app, { localCache: memoryLocalCache() });
+  connectFirestoreEmulator(db, "127.0.0.1", 8080);
+  return { uid: user.uid, db, cloud: storeOf(db, user.uid) };
+}
+type Person = Awaited<ReturnType<typeof person>>;
+
+let asha: Person, rohan: Person, zoe: Person, nobody: Person;
+let code: string;
+const newCode = () => Array.from({ length: 24 }, () => "BCDFGHJKLMNPQRSTVWXYZ23456789"[Math.floor(Math.random() * 29)]).join("");
+const record = (id: string, version = 1): SharedRecord => ({ id, kind: "expense", version, by: "u_1", body: "{}" });
+const refused = async (work: Promise<unknown>) => {
+  const problem = await work.then(() => null, (error) => error);
+  expect(problem instanceof NotAllowed || problem?.code === "permission-denied", String(problem ?? "it was allowed")).toBe(true);
+};
+const groups = (cloud: Cloud) =>
+  new Promise<string[]>((resolve) => {
+    const stop = cloud.watchGroups((all) => (resolve([...all.keys()]), queueMicrotask(() => stop())), () => resolve([]));
+  });
+
+beforeAll(async () => {
+  [asha, rohan, zoe] = await Promise.all([person("asha"), person("rohan"), person("zoe")]);
+  nobody = await person("nobody", true);
+});
+beforeEach(async () => {
+  code = newCode();
+  await asha.cloud.open(code, "u_asha", false);
+  await asha.cloud.push(code, [record("e1")]);
+});
+
+test("a link lets someone in, and both can use the group", async () => {
+  const link = newCode();
+  expect(await asha.cloud.invite(code)).toBeNull();
+  await asha.cloud.setInvite(code, link);
+  expect(await asha.cloud.invite(code)).toBe(link);
+  expect(await rohan.cloud.enter(link)).toBe(code);
+  expect((await rohan.cloud.fetch(code)).records).toHaveLength(1);
+  await rohan.cloud.open(code, "u_rohan", false);
+  expect(await rohan.cloud.push(code, [record("e2")])).toHaveLength(1);
+  expect(await rohan.cloud.enter(link)).toBe(code);
+  expect((await asha.cloud.fetch(code)).records).toHaveLength(2);
+  expect(await groups(rohan.cloud)).toContain(code);
+});
+
+test("a cancelled or replaced link does not work, and whoever is in stays in", async () => {
+  const [first, second] = [newCode(), newCode()];
+  await asha.cloud.setInvite(code, first);
+  await rohan.cloud.enter(first);
+  await asha.cloud.setInvite(code, second);
+  expect(await zoe.cloud.enter(first)).toBeNull();
+  await asha.cloud.setInvite(code, null);
+  expect(await zoe.cloud.enter(second)).toBeNull();
+  await refused(setDoc(doc(zoe.db, "groups", code, "people", zoe.uid), { invite: second }));
+  expect((await rohan.cloud.fetch(code)).records).toHaveLength(1);
+});
+
+test("someone who is taken out is out, whatever they kept", async () => {
+  const link = newCode();
+  await asha.cloud.setInvite(code, link);
+  await rohan.cloud.enter(link);
+  await rohan.cloud.open(code, "u_rohan", false);
+  await asha.cloud.shutOut(code, "u_rohan");
+  expect(await rohan.cloud.isIn(code)).toBe(false);
+  await refused(rohan.cloud.fetch(code));
+  await refused(rohan.cloud.push(code, [record("e1", 5)]));
+  expect(await rohan.cloud.enter(link)).toBeNull();
+  await refused(rohan.cloud.open(code, "u_rohan", true));
+  await refused(setDoc(doc(rohan.db, "groups", code, "people", rohan.uid), { invite: link }));
+  await rohan.cloud.leave(code);
+  expect(await groups(rohan.cloud)).not.toContain(code);
+});
+
+test("whoever made a group can be taken out as well", async () => {
+  const link = newCode();
+  await asha.cloud.setInvite(code, link);
+  await rohan.cloud.enter(link);
+  await rohan.cloud.shutOut(code, "u_asha");
+  await refused(asha.cloud.fetch(code));
+  await refused(setDoc(doc(asha.db, "groups", code, "people", asha.uid), { member: "u_asha" }));
+  await refused(asha.cloud.open(code, "u_asha", false));
+});
+
+test("knowing a group's code is not enough", async () => {
+  await refused(zoe.cloud.fetch(code));
+  await refused(zoe.cloud.push(code, [record("e1", 9)]));
+  await refused(zoe.cloud.invite(code));
+  await refused(zoe.cloud.setInvite(code, newCode()));
+  await refused(zoe.cloud.open(code, "u_zoe", false));
+  await refused(zoe.cloud.open(code, "u_zoe", true));
+  await refused(getDocs(collection(zoe.db, "groups", code, "people")));
+  await refused(getDoc(doc(zoe.db, "groups", code, "people", asha.uid)));
+  await refused(setDoc(doc(zoe.db, "groups", code, "people", zoe.uid), {}));
+  await refused(setDoc(doc(zoe.db, "groups", code, "people", zoe.uid), { invite: null }));
+  await refused(setDoc(doc(zoe.db, "groups", code), { owner: zoe.uid, invite: null }));
+  await refused(setDoc(doc(zoe.db, "invites", newCode()), { group: code }));
+  await refused(deleteDoc(doc(zoe.db, "groups", code, "people", asha.uid)));
+});
+
+test("nothing can be listed or searched", async () => {
+  await refused(getDocs(collection(asha.db, "groups")));
+  await refused(getDocs(collection(asha.db, "invites")));
+  await refused(getDocs(collection(asha.db, "users")));
+});
+
+test("people in a group cannot put others in it, or change who made it", async () => {
+  await refused(setDoc(doc(asha.db, "groups", code, "people", zoe.uid), { member: "u_zoe" }));
+  await refused(updateDoc(doc(asha.db, "groups", code), { owner: zoe.uid }));
+  await refused(deleteDoc(doc(asha.db, "groups", code)));
+  // An invite has to be the group's own.
+  await refused(setDoc(doc(asha.db, "invites", newCode()), { group: code }));
+});
+
+test("only newer versions replace older ones, and nothing is erased", async () => {
+  expect(await asha.cloud.push(code, [record("e1", 1)])).toHaveLength(0);
+  expect(await asha.cloud.push(code, [record("e1", 2)])).toHaveLength(1);
+  const target = doc(asha.db, "groups", code, "records", "e1");
+  const { id: _, ...content } = record("e1", 1);
+  await refused(setDoc(target, { ...content, at: serverTimestamp() }));
+  await refused(setDoc(target, { ...content, version: 3, at: new Date(0) }));
+  await refused(setDoc(target, { ...content, version: 3, at: serverTimestamp(), extra: 1 }));
+  await refused(setDoc(target, { ...content, version: Date.now() * 2, at: serverTimestamp() }));
+  await refused(deleteDoc(target));
+});
+
+test("what is yours alone stays yours alone", async () => {
+  const mine: SharedRecord = { id: "profile", kind: "profile", version: 1, by: "u_self", body: "{}" };
+  expect(await asha.cloud.push(PERSONAL, [mine])).toHaveLength(1);
+  expect((await asha.cloud.fetch(PERSONAL)).records.map((entry) => entry.id)).toContain("profile");
+  await refused(getDocs(collection(rohan.db, "users", asha.uid, "records")));
+  await refused(getDocs(collection(rohan.db, "users", asha.uid, "groups")));
+  await refused(setDoc(doc(rohan.db, "users", asha.uid, "groups", code), { member: "u_x" }));
+  await refused(setDoc(doc(rohan.db, "users", asha.uid, "records", "profile"), { ...mine, version: 2, at: serverTimestamp() }));
+});
+
+test("without a Google account nothing works", async () => {
+  await refused(nobody.cloud.open(newCode(), "u_x", false));
+  await refused(nobody.cloud.enter(newCode()));
+  await refused(nobody.cloud.fetch(PERSONAL));
+});
+
+test("a group from before groups had people opens for those who know its code", async () => {
+  const old = newCode();
+  await asha.cloud.open(old, "u_asha", true);
+  await asha.cloud.push(old, [record("e1")]);
+  // Another phone that was in it, updated later.
+  await rohan.cloud.open(old, "u_rohan", true);
+  expect((await rohan.cloud.fetch(old)).records).toHaveLength(1);
+  await asha.cloud.setInvite(old, null);
+  expect(await zoe.cloud.enter(old)).toBeNull();
+  await refused(zoe.cloud.open(old, "u_zoe", true));
+});
+
+test("nobody can make up a group in someone else's name", async () => {
+  const other = newCode();
+  const batch = writeBatch(zoe.db);
+  batch.set(doc(zoe.db, "groups", other), { owner: asha.uid, invite: null });
+  batch.set(doc(zoe.db, "groups", other, "people", zoe.uid), { member: "u_zoe" });
+  await refused(batch.commit());
+});

@@ -43,3 +43,4 @@ web/node_modules/
 web/engine/
 web/dist/
 .firebase/
+*-debug.log

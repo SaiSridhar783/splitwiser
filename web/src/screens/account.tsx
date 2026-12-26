@@ -5,15 +5,16 @@ import { Icon, type IconName } from "../icons.tsx";
 import { deleteAllReceipts } from "../receipts.ts";
 import { download, shareText } from "../share-out.ts";
 import { signIn, signOut } from "../sign-in.ts";
-import { account, sharingAvailable } from "../sync.ts";
+import { account, overallStatus, sharingAvailable, unsaved } from "../sync.ts";
 import type { Bootstrap, ExportFile, ThemeMode, User } from "../types.ts";
 import {
   Avatar, Button, Card, Chevron, Choices, Confirm, Dialog, ErrorBanner, Field, Page, PersonFields, personForm, Row, say, Section,
   Tile, useAttempt,
 } from "../ui.tsx";
 import { InstallCard } from "./install-card.tsx";
+import { savingState } from "./sharing.tsx";
 
-type Open = "profile" | "currency" | "rates" | "sample" | "erase" | "really-erase" | { restore: string } | null;
+type Open = "profile" | "sign-out" | "currency" | "rates" | "sample" | "erase" | "really-erase" | { restore: string } | null;
 
 export function Account() {
   const { current_user: me, settings } = useQuery<Bootstrap>("get_bootstrap");
@@ -64,13 +65,13 @@ export function Account() {
           {user
             ? (
               <Row
-                title="Signed in with Google" subtitle={user.email} leading={<Tile icon="account_circle" />}
-                trailing={<button type="button" class="text-button" onClick={() => attempt(signOut)}>Sign out</button>}
+                title={savingState[overallStatus.value][0]} subtitle={user.email} leading={<Tile icon={savingState[overallStatus.value][1]} />}
+                trailing={<button type="button" class="text-button" onClick={() => setOpen("sign-out")}>Sign out</button>}
               />
             )
             : (
               <Row
-                title={busy ? "One moment" : "Sign in with Google"} subtitle={<span class="wrap">To share groups, and get them back on a new phone</span>}
+                title={busy ? "One moment" : "Sign in with Google"} subtitle={<span class="wrap">Saves everything to your account, so it is there on any phone or browser</span>}
                 leading={<Tile icon="account_circle" />} trailing={<Chevron />} onClick={() => attempt(signIn)}
               />
             )}
@@ -102,9 +103,13 @@ export function Account() {
         <Card>
           <Setting icon="file_download" title="Save a backup" subtitle="Everything except receipt photos" onClick={saveBackup} />
           <Setting icon="share" title="Share a backup" onClick={shareBackup} />
-          <Setting icon="file_upload" title="Restore a backup" subtitle="Replaces what is in this browser" onClick={() => file.current?.click()} />
-          <Setting icon="science" title="Load sample data" subtitle="Replaces what is in this browser" onClick={() => setOpen("sample")} />
-          <Row title="Erase everything" danger leading={<Tile icon="delete_forever" danger />} onClick={() => setOpen("erase")} />
+          {!user && (
+            <>
+              <Setting icon="file_upload" title="Restore a backup" subtitle="Replaces what is in this browser" onClick={() => file.current?.click()} />
+              <Setting icon="science" title="Load sample data" subtitle="Replaces what is in this browser" onClick={() => setOpen("sample")} />
+              <Row title="Erase everything" danger leading={<Tile icon="delete_forever" danger />} onClick={() => setOpen("erase")} />
+            </>
+          )}
         </Card>
         <Card>
           <Setting
@@ -114,7 +119,9 @@ export function Account() {
         </Card>
       </Section>
       <p class="page-note">
-        Splitwiser for the web, engine {version}. Groups you share are saved online. Everything else stays in this browser.
+        Splitwiser for the web, engine {version}. {user
+          ? "Everything is saved to your account, except receipt photos. Only people you invite can see a group."
+          : "Everything stays in this browser until you sign in."}
       </p>
       <input
         ref={file} type="file" accept="application/json,.json" hidden
@@ -129,6 +136,21 @@ export function Account() {
       {open === "profile" && <ProfileDialog user={me} onClose={close} />}
       {open === "currency" && <CurrencyDialog onClose={close} />}
       {open === "rates" && <RatesDialog onClose={close} />}
+      {open === "sign-out" && (
+        <Confirm
+          title="Sign out?" confirm="Sign out" onClose={close}
+          message={unsaved()
+            ? "Some changes are not saved online yet. If you sign out now, they are lost. Check your connection and wait a moment to keep them."
+            : "Your groups and expenses leave this browser, and come back when you sign in again. Receipt photos are only kept here, so they are deleted."}
+          onConfirm={() => {
+            close();
+            void attempt(async () => {
+              await signOut();
+              say("Signed out");
+            });
+          }}
+        />
+      )}
       {open === "sample" && (
         <Confirm
           title="Load sample data?" confirm="Replace my data" onClose={close} onConfirm={() => replace("load_sample_data")}

@@ -8,7 +8,8 @@
     "dev": "bun scripts/build.ts --serve",
     "deploy": "bun scripts/deploy.ts",
     "check": "tsc --noEmit",
-    "test": "bun test"
+    "test": "bun test",
+    "test:rules": "cd .. && bunx firebase-tools@14.11.1 emulators:exec --only firestore,auth --project demo-splitwiser \"cd web && bun test ./test/rules.live.ts\""
   },
   "dependencies": {
     "@preact/signals": "^2.12.0",

@@ -1,16 +1,28 @@
-import type { Batch, Cloud } from "../src/sync.ts";
+import { type Batch, type Cloud, NotAllowed, PERSONAL } from "../src/sync.ts";
 import type { SharedRecord } from "../src/types.ts";
 
-/** Follows the same rules as firestore.rules, in memory. Keep the two in step. */
+/** Follows the same rules as firestore.rules, in memory. Keep the two in step; `rules.live.ts` checks the real ones. */
 export class PretendServer {
   offline = false;
-  private groups = new Map<string, Map<string, SharedRecord & { at: number }>>();
-  private members = new Map<string, Map<string, string>>();
-  private listeners = new Set<{ code: string; send: () => void; lost: () => void }>();
+  /** Counts what would be billed. */
+  writes = 0;
+  /** By group code, or by account for what is theirs alone. */
+  private records = new Map<string, Map<string, SharedRecord & { at: number }>>();
+  private groups = new Map<string, { invite: string | null; people: Map<string, string | null> }>();
+  private invites = new Map<string, string>();
+  private accounts = new Map<string, Map<string, string>>();
+  private listeners = new Set<{ place: string; send: () => void; lost: () => void }>();
   private clock = 1_000;
 
-  recordsOf = (code: string) => [...(this.groups.get(code)?.values() ?? [])];
-  groupsOf = (account: string) => [...(this.members.get(account)?.keys() ?? [])];
+  recordsOf = (place: string) => [...(this.records.get(place)?.values() ?? [])];
+  groupsOf = (account: string) => [...(this.accounts.get(account)?.keys() ?? [])];
+  peopleIn = (code: string) => [...(this.groups.get(code)?.people.keys() ?? [])];
+
+  /** A group from before groups had people: only records, and a code that whoever had it could use. */
+  addOld(account: string, code: string, member: string, records: SharedRecord[]) {
+    this.records.set(code, new Map(records.map((record) => [record.id, { ...record, at: ++this.clock }])));
+    this.mine(account).set(code, member);
+  }
 
   goOffline() {
     this.offline = true;
@@ -20,66 +32,119 @@ export class PretendServer {
     }
   }
 
-  private async reach() {
-    await Promise.resolve();
-    if (this.offline) throw new Error("No connection.");
+  private mine(account: string) {
+    const groups = this.accounts.get(account) ?? new Map<string, string>();
+    this.accounts.set(account, groups);
+    return groups;
   }
 
-  private batch(code: string, after: number): Batch {
-    const found = this.recordsOf(code).filter((record) => record.at > after);
+  private batch(place: string, after: number): Batch {
+    const found = this.recordsOf(place).filter((record) => record.at > after);
     return {
       records: found.map(({ at: _, ...record }) => record),
       cursor: Math.max(after, ...found.map((record) => record.at)),
     };
   }
 
+  private tell(place: string) {
+    for (const listener of [...this.listeners]) if (listener.place === place) listener.send();
+  }
+
+  private listenTo(place: string, send: () => void, lost: () => void) {
+    if (this.offline) {
+      queueMicrotask(lost);
+      return () => {};
+    }
+    const listener = { place, send, lost };
+    this.listeners.add(listener);
+    queueMicrotask(() => this.listeners.has(listener) && send());
+    return () => void this.listeners.delete(listener);
+  }
+
   as(account: string): Cloud {
-    const mine = this.members.get(account) ?? new Map<string, string>();
-    this.members.set(account, mine);
+    const mine = this.mine(account);
+    const isIn = (code: string) => this.groups.get(code)?.people.has(account) ?? false;
+    const placeOf = (code: string) => (code === PERSONAL ? `account ${account}` : code);
+    const reach = async (code?: string) => {
+      await Promise.resolve();
+      if (this.offline) throw new Error("No connection.");
+      if (code !== undefined && code !== PERSONAL && !isIn(code)) throw new NotAllowed();
+    };
+    const groupsChanged = () => this.tell(`groups of ${account}`);
+    const setInvite = (code: string, invite: string | null) => {
+      const group = this.groups.get(code)!;
+      if (group.invite) this.invites.delete(group.invite);
+      if (invite) this.invites.set(invite, code);
+      group.invite = invite;
+    };
     return {
       push: async (code, records) => {
-        await this.reach();
-        const group = this.groups.get(code) ?? new Map();
-        this.groups.set(code, group);
-        const stored = records.filter((record) => record.version > (group.get(record.id)?.version ?? 0));
-        for (const record of stored) group.set(record.id, { ...record, at: ++this.clock });
-        for (const listener of this.listeners) if (listener.code === code) listener.send();
+        await reach(code);
+        const known = this.records.get(placeOf(code)) ?? new Map();
+        this.records.set(placeOf(code), known);
+        const stored = records.filter((record) => record.version > (known.get(record.id)?.version ?? 0));
+        for (const record of stored) known.set(record.id, { ...record, at: ++this.clock });
+        this.writes += stored.length;
+        this.tell(placeOf(code));
         return stored;
       },
       fetch: async (code) => {
-        await this.reach();
-        return this.batch(code, 0);
+        await reach(code);
+        return this.batch(placeOf(code), 0);
       },
       listen: (code, cursor, onBatch, onLost) => {
-        if (this.offline) {
-          queueMicrotask(onLost);
-          return () => {};
-        }
         let seen = cursor;
-        const listener = {
-          code,
-          send: () => {
-            const batch = this.batch(code, seen);
-            seen = batch.cursor;
-            onBatch(batch);
-          },
-          lost: onLost,
-        };
-        this.listeners.add(listener);
-        queueMicrotask(listener.send);
-        return () => void this.listeners.delete(listener);
+        return this.listenTo(placeOf(code), () => {
+          if (code !== PERSONAL && !isIn(code)) return onLost();
+          const batch = this.batch(placeOf(code), seen);
+          seen = batch.cursor;
+          onBatch(batch);
+        }, onLost);
       },
-      remember: async (code, member) => {
-        await this.reach();
+      watchGroups: (onGroups, onLost) => this.listenTo(`groups of ${account}`, () => onGroups(new Map(mine)), onLost),
+      open: async (code, member, old) => {
+        await reach();
+        const group = this.groups.get(code);
+        if (group?.people.has(account) || (old && this.invites.get(code) === code)) group!.people.set(account, member);
+        else if (group) throw new NotAllowed();
+        else {
+          this.groups.set(code, { invite: old ? code : null, people: new Map([[account, member]]) });
+          if (old) this.invites.set(code, code);
+        }
         mine.set(code, member);
+        groupsChanged();
       },
-      forget: async (code) => {
-        await this.reach();
+      isIn: async (code) => {
+        await reach();
+        return isIn(code);
+      },
+      leave: async (code) => {
+        await reach();
+        this.groups.get(code)?.people.delete(account);
         mine.delete(code);
+        groupsChanged();
       },
-      remembered: async () => {
-        await this.reach();
-        return [...mine].map(([code, member]) => ({ code, member }));
+      shutOut: async (code, member) => {
+        await reach(code);
+        const { people } = this.groups.get(code)!;
+        for (const [who, as] of people) if (as === member && who !== account) people.delete(who);
+        setInvite(code, null);
+      },
+      invite: async (code) => {
+        await reach(code);
+        return this.groups.get(code)!.invite;
+      },
+      setInvite: async (code, invite) => {
+        await reach(code);
+        setInvite(code, invite);
+      },
+      enter: async (invite) => {
+        await reach();
+        const code = this.invites.get(invite);
+        if (code === undefined) return null;
+        const { people } = this.groups.get(code)!;
+        if (!people.has(account)) people.set(account, null);
+        return code;
       },
     };
   }

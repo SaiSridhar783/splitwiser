@@ -1,17 +1,24 @@
 import { useEffect, useState } from "preact/hooks";
-import { useQuery } from "../engine.ts";
 import type { IconName } from "../icons.tsx";
 import { formatCode, inviteMessage } from "../invite.ts";
 import { copy, shareText } from "../share-out.ts";
 import { signIn } from "../sign-in.ts";
-import { account, needsName, sharedGroups, shareGroup, sharingAvailable, stopSharing, syncStatus } from "../sync.ts";
-import type { Group, User } from "../types.ts";
-import { Button, Card, Chevron, Dialog, ErrorBanner, Field, Row, Tile, useAttempt } from "../ui.tsx";
+import { account, cancelInvite, inviteTo, sharedGroups, sharingAvailable, type SyncStatus, syncStatus } from "../sync.ts";
+import type { Group } from "../types.ts";
+import { Button, Card, Chevron, Dialog, ErrorBanner, Row, Tile, useAttempt } from "../ui.tsx";
 
 /** Remembers which group was being shared while Google has the page. */
 const RESUME = "splitwiser.sharing";
 
-/** Says whether a group is online, and opens the way to get others into it. */
+/** What to say about how far saving has got. */
+export const savingState: Record<SyncStatus | "signed-out", [string, IconName]> = {
+  "signed-out": ["Only on this device. Sign in to save it and share it.", "cloud_off"],
+  offline: ["No connection. Your changes are saved online once you are back.", "cloud_off"],
+  saving: ["Saving online", "cloud_sync"],
+  saved: ["Saved online", "cloud_done"],
+};
+
+/** Says whether a group is saved online, and opens the way to get others into it. */
 export function SharingCard({ group }: { group: Group }) {
   const [open, setOpen] = useState(false);
   const signedIn = account.value !== null;
@@ -22,79 +29,84 @@ export function SharingCard({ group }: { group: Group }) {
   }, [signedIn, group.id]);
   if (!sharingAvailable) return null;
 
-  const info = sharedGroups.value.get(group.id);
-  const status = signedIn ? syncStatus.value[group.id] : "signed-out";
-  const [subtitle, icon] = ((): [string, IconName] => {
-    if (!info) return ["Everyone adds expenses from their own phone", "group_add"];
-    if (status === "saving") return ["Saving online", "cloud_sync"];
-    if (status === "signed-out") return ["Not syncing. Sign in with Google in Account.", "cloud_off"];
-    if (status === "offline") return ["No connection. Your changes are sent once you are back online.", "cloud_off"];
-    return ["Saved online", "cloud_done"];
-  })();
+  const joined = sharedGroups.value.get(group.id)?.joined_count ?? 1;
+  const [subtitle, icon] = savingState[signedIn ? syncStatus.value[group.id] ?? "saving" : "signed-out"];
   return (
     <Card>
       <Row
-        title={!info ? "Invite others" : info.joined_count === 1 ? "Shared, nobody has joined yet" : `Shared, on ${info.joined_count} phones`}
-        subtitle={<span class="wrap">{subtitle}</span>} onClick={() => setOpen(true)} leading={<Tile icon={icon} />} trailing={<Chevron />}
+        title={joined === 1 ? "Invite others" : joined === 2 ? "Shared with 1 other person" : `Shared with ${joined - 1} others`}
+        subtitle={<span class="wrap">{subtitle}</span>} onClick={() => setOpen(true)}
+        leading={<Tile icon={joined === 1 ? "group_add" : icon} />} trailing={<Chevron />}
       />
-      {open && (info
-        ? <InviteDialog group={group} code={info.code} onClose={() => setOpen(false)} />
-        : <StartSharing group={group} onClose={() => setOpen(false)} />)}
+      {open && (signedIn
+        ? <InviteDialog group={group} onClose={() => setOpen(false)} />
+        : <SignInDialog group={group} onClose={() => setOpen(false)} />)}
     </Card>
   );
 }
 
-function StartSharing({ group, onClose }: { group: Group; onClose: () => void }) {
-  const me = useQuery<User>("get_profile");
-  const user = account.value;
-  // Google normally supplies the name.
-  const askName = user !== null && !user.name && needsName(me);
-  const [name, setName] = useState("");
+function SignInDialog({ group, onClose }: { group: Group; onClose: () => void }) {
   const { error, busy, attempt } = useAttempt();
   const go = () =>
     attempt(async () => {
-      if (!account.value) {
-        sessionStorage.setItem(RESUME, group.id);
-        if (!(await signIn())) return;
-        sessionStorage.removeItem(RESUME);
-      }
-      // This turns into the invitation by itself once the group is shared.
-      await shareGroup(group.id, name.trim() || null);
+      // This turns into the invitation by itself once signed in.
+      sessionStorage.setItem(RESUME, group.id);
+      await signIn();
     });
   return (
-    <Dialog title={`Share "${group.name}"?`} onClose={onClose} buttons={
+    <Dialog title={`Invite to "${group.name}"`} onClose={onClose} buttons={
       <>
         <button type="button" class="text-button" onClick={onClose}>Cancel</button>
-        <Button onClick={go} disabled={busy || (askName && !name.trim())}>
-          {busy ? "One moment" : user ? "Share group" : "Continue with Google"}
-        </Button>
+        <Button onClick={go} disabled={busy}>{busy ? "One moment" : "Continue with Google"}</Button>
       </>
     }>
-      <p>
-        This group is saved online, and everyone you invite can see and change it. Your other groups stay in this browser.
-      </p>
-      {askName && <Field label="Your name, for the others" value={name} onInput={setName} autocapitalize="words" />}
+      <p>Sign in so the others can see it is you. Your groups are then saved to your account, and only people you invite can see them.</p>
       <ErrorBanner message={error} />
     </Dialog>
   );
 }
 
-function InviteDialog({ group, code, onClose }: { group: Group; code: string; onClose: () => void }) {
+function InviteDialog({ group, onClose }: { group: Group; onClose: () => void }) {
+  const [invite, setInvite] = useState<string | null>(null);
+  const [cancelled, setCancelled] = useState(false);
   const [copied, setCopied] = useState(false);
-  const message = inviteMessage(group.name, code, location.origin);
+  const { error, busy, attempt, dismiss } = useAttempt();
+  const create = () =>
+    attempt(async () => {
+      dismiss();
+      setInvite(await inviteTo(group.id));
+      setCancelled(false);
+      setCopied(false);
+    });
+  useEffect(() => void create(), []);
+  const cancel = () =>
+    attempt(async () => {
+      await cancelInvite(group.id);
+      setInvite(null);
+      setCancelled(true);
+    });
+  const message = invite && inviteMessage(group.name, invite, location.origin);
   return (
     <Dialog title={`Invite to "${group.name}"`} onClose={onClose} buttons={
       <button type="button" class="text-button" onClick={onClose}>Done</button>
     }>
-      <div class="code">{formatCode(code)}</div>
-      <p>Anyone with this link or code can see and change the group, so only send it to people in it.</p>
-      <Button icon="send" onClick={() => shareText(message)}>Send invitation</Button>
-      <Button secondary icon="content_copy" onClick={() => copy(message).then(() => setCopied(true))}>
-        {copied ? "Copied" : "Copy invitation"}
-      </Button>
-      <button type="button" class="text-button danger" onClick={() => { onClose(); stopSharing(group.id); }}>
-        Stop syncing in this browser
-      </button>
+      <ErrorBanner message={error} />
+      {message && (
+        <>
+          <div class="code">{formatCode(invite)}</div>
+          <p>Anyone with this link can join the group, so only send it to people who belong in it.</p>
+          <Button icon="send" onClick={() => shareText(message)}>Send invitation</Button>
+          <Button secondary icon="content_copy" onClick={() => copy(message).then(() => setCopied(true))}>
+            {copied ? "Copied" : "Copy invitation"}
+          </Button>
+          <button type="button" class="text-button danger" disabled={busy} onClick={cancel}>Cancel this link</button>
+        </>
+      )}
+      {cancelled && <p>The link no longer works. Everyone who already joined is still in the group.</p>}
+      {!invite && (cancelled || error) && (
+        <Button secondary onClick={create} disabled={busy}>{error ? "Try again" : "Make a new link"}</Button>
+      )}
+      {!invite && !cancelled && !error && <p class="muted" role="status">Making a link</p>}
     </Dialog>
   );
 }

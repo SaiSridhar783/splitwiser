@@ -2,9 +2,10 @@ import { useState } from "preact/hooks";
 import { useQuery } from "../engine.ts";
 import { addDays, money, today } from "../format.ts";
 import { go, link } from "../router.ts";
-import { sharingAvailable } from "../sync.ts";
+import { signIn } from "../sign-in.ts";
+import { account, sharingAvailable } from "../sync.ts";
 import type { Balances, GroupSummary, RecurringRule } from "../types.ts";
-import { Card, Chevron, Field, IconButton, Row, Section, Tile } from "../ui.tsx";
+import { Card, Chevron, ErrorBanner, Field, IconButton, Row, Section, Tile, useAttempt } from "../ui.tsx";
 import { RecurringRow } from "./plan-rows.tsx";
 
 const BILLS_SHOWN = 3;
@@ -71,16 +72,24 @@ export function QuickAdd({ example }: { example: string }) {
 }
 
 export function Welcome({ onCreateGroup, onLoadSample }: { onCreateGroup: () => void; onLoadSample: () => void }) {
+  const { error, busy, attempt } = useAttempt();
   return (
     <>
+      <ErrorBanner message={error} />
       <div class="welcome">
         <h2>Split your first bill</h2>
         <p>
-          Add the people you share costs with, and Splitwiser keeps track of who owes whom. Everything stays in this
-          browser unless you share a group.
+          Add the people you share costs with, and Splitwiser keeps track of who owes whom.
+          {account.value ? " It is all saved to your account." : " Sign in to have it on all your devices."}
         </p>
       </div>
       <Card>
+        {sharingAvailable && !account.value && (
+          <Row
+            title={busy ? "One moment" : "Sign in with Google"} subtitle="Brings back your groups, or saves new ones"
+            onClick={() => attempt(signIn)} leading={<Tile icon="account_circle" />} trailing={<Chevron />}
+          />
+        )}
         <Row
           title="Add a friend" subtitle="For one-off costs between two people" href="/friends"
           leading={<Tile icon="person_add" />} trailing={<Chevron />}
@@ -95,10 +104,12 @@ export function Welcome({ onCreateGroup, onLoadSample }: { onCreateGroup: () => 
             leading={<Tile icon="group_add" />} trailing={<Chevron />}
           />
         )}
-        <Row
-          title="Look around with sample data" subtitle="You can erase it later from Account" onClick={onLoadSample}
-          leading={<Tile icon="science" />} trailing={<Chevron />}
-        />
+        {!account.value && (
+          <Row
+            title="Look around with sample data" subtitle="It goes away when you sign in" onClick={onLoadSample}
+            leading={<Tile icon="science" />} trailing={<Chevron />}
+          />
+        )}
       </Card>
     </>
   );

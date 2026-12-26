@@ -4,7 +4,7 @@ import { type Draft, type Line, newLine, resolve, type Resolved, saveDraft, star
 import { run, useQuery } from "../engine.ts";
 import { addDays, addMonths, firstName, friendlyDate, money, nameOf, type People, plainAmount, symbolOf, today } from "../format.ts";
 import { allCategories, categories, groupTypes, Icon } from "../icons.tsx";
-import { back, go } from "../router.ts";
+import { back, go, goInstead } from "../router.ts";
 import { deleteReceipt, saveReceipt, useReceipt } from "../receipts.ts";
 import type { Bootstrap, Category, Frequency, SplitMode, User } from "../types.ts";
 import {
@@ -74,7 +74,9 @@ export function ExpenseForm({ expenseId, query }: { expenseId: string | null; qu
       if (draft.id) say("Changes saved");
       else if (id) say(`${name} added`, { label: "View", run: () => go(`/expense/${id}`) });
       else say(`${name} will repeat ${frequencies[draft.repeats!].toLowerCase()}`);
-      back();
+      // Moving it to another group makes it a new expense there.
+      if (draft.id && id !== draft.id) goInstead(`/expense/${id}`);
+      else back();
     });
 
   const pickReceipt = (file: File) =>

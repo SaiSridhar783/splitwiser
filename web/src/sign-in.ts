@@ -1,10 +1,10 @@
 import { say } from "./ui.tsx";
 
-/** Firebase is large and only sharing needs it, so it loads after the first page is on screen. */
+/** Firebase is large and only accounts need it, so it loads after the first page is on screen. */
 const loading = () => import("./cloud.ts");
 
 const cameBack = (groups: number) =>
-  say(groups === 0 ? "Signed in" : groups === 1 ? "Signed in. 1 group is back." : `Signed in. ${groups} groups are back.`);
+  say(groups === 0 ? "Signed in" : `Signed in. You have ${groups === 1 ? "1 group" : `${groups} groups`}.`);
 
 export async function resumeSignIn() {
   const groups = await (await loading()).resume();

@@ -143,17 +143,24 @@ fn json<T: Serialize>(value: &T) -> Result<String, CoreError> {
 }
 
 /// A record as it should look on the server, and what tells whether it was edited here.
-struct Outgoing { id: String, kind: SharedRecordKind, body: String, hash: String }
+struct Outgoing {
+    id: String,
+    kind: SharedRecordKind,
+    body: String,
+    hash: String,
+    /// The hash it had before it became [`Outgoing::owned_elsewhere`]. Finding that one is no edit either.
+    before: Option<String>,
+}
 
 impl Outgoing {
     fn new(id: String, kind: SharedRecordKind, body: String) -> Self {
-        Outgoing { hash: fingerprint(&body), id, kind, body }
+        Outgoing { hash: fingerprint(&body), before: None, id, kind, body }
     }
 
     /// For something with fields that are not ours to change: only `ours` counts as an edit. Two devices
     /// that both had a say would otherwise keep overwriting each other.
     fn owned_elsewhere(self, ours: &str) -> Self {
-        Outgoing { hash: fingerprint(ours), ..self }
+        Outgoing { hash: fingerprint(ours), before: Some(self.hash), ..self }
     }
 }
 
@@ -276,7 +283,10 @@ pub fn collect_changes(state: &mut AppState, group_id: &str) -> Result<Vec<Share
     let shared = &mut state.shared_groups[index];
     let now = now_ms();
     let mut out = Vec::new();
-    for Outgoing { id, kind, body, hash } in records {
+    for Outgoing { id, kind, body, hash, before } in records {
+        if let Some(synced) = shared.synced.get_mut(&id).filter(|s| Some(&s.hash) == before.as_ref()) {
+            synced.hash.clone_from(&hash);
+        }
         let synced = shared.synced.get(&id);
         if synced.is_some_and(|v| v.hash == hash) {
             shared.pending.remove(&id);
@@ -876,12 +886,14 @@ pub fn join(state: &mut AppState, req: JoinSharedGroupRequest) -> Result<Group, 
         updated_at: ts,
     });
     state.shared_groups.push(SharedGroup { cursor_ms: req.cursor_ms, ..new_shared(&gid, code, self_member_id.clone()) });
+    let mine = member_record_id(&self_member_id);
+    let my_record = req.records.iter().filter(|r| r.id == mine).max_by_key(|r| r.version).map(parse::<MemberBody>).transpose()?;
     apply_records(state, &gid, req.records, false)?;
-    // Being here undoes an earlier removal. The others do not know yet, so your own record has to be
-    // sent even though nothing in it was edited on this phone.
+    // Being here undoes an earlier removal, and you may go by another name now. Compared with what the
+    // server has, that is an edit, even though it was not made on this device.
     let index = shared_index(state, &gid)?;
-    if let Some(mine) = state.shared_groups[index].synced.get_mut(&member_record_id(&self_member_id)) {
-        mine.hash.clear();
+    if let (Some(synced), Some(theirs)) = (state.shared_groups[index].synced.get_mut(&mine), my_record) {
+        synced.hash = fingerprint(&json(&theirs)?);
     }
     state.shared_groups[index].joined.insert(self_member_id);
     let joined = state.groups.iter_mut().find(|g| g.id == gid).ok_or_else(|| bad("no group"))?;

@@ -1,23 +1,41 @@
 import { computed, signal } from "@preact/signals";
-import { run, version } from "./engine.ts";
-import type { Group, SharedGroupInfo, SharedGroupPreview, SharedRecord, User } from "./types.ts";
+import { EngineError, run, version } from "./engine.ts";
+import type { Group, GroupSummary, SharedGroupInfo, SharedGroupPreview, SharedRecord, User } from "./types.ts";
 
 /** Records that arrived from the server, and the server time of the newest one. */
 export interface Batch { records: SharedRecord[]; cursor: number }
 export interface Account { id: string; name: string | null; email: string | null }
 
-/** Where shared groups are kept online. A group's code is its address: whoever has it can use it. */
+/** The code under which an account keeps what is in no group. */
+export const PERSONAL = "personal";
+
+/** The server refused: you are not in this group, or not any more. */
+export class NotAllowed extends Error {
+  constructor() {
+    super("You are not in this group any more.");
+  }
+}
+
+/** Where one account keeps everything. Only people who are in a group can use what is under its code. */
 export interface Cloud {
   /** Stores each record unless the server already has a newer version. Returns the ones it stored. */
   push(code: string, records: SharedRecord[]): Promise<SharedRecord[]>;
-  /** The whole group. Empty if there is nothing under this code. */
   fetch(code: string): Promise<Batch>;
-  /** Reports changes after `cursor`, then further ones as they happen, until stopped or the connection fails. */
+  /** Reports changes after `cursor`, then further ones as they happen, until stopped or something fails. */
   listen(code: string, cursor: number, onBatch: (batch: Batch) => void, onLost: () => void): () => void;
-  /** The groups this account is in, with which member it is. They come back when signing in elsewhere. */
-  remember(code: string, member: string): Promise<void>;
-  forget(code: string): Promise<void>;
-  remembered(): Promise<{ code: string; member: string }[]>;
+  /** Tells which groups this account is in, and as which member, now and whenever that changes. */
+  watchGroups(onGroups: (groups: Map<string, string>) => void, onLost: () => void): () => void;
+  /** Puts you in the group as this member. The group is made if it is new, or `old`: from before groups had people. */
+  open(code: string, member: string, old: boolean): Promise<void>;
+  isIn(code: string): Promise<boolean>;
+  leave(code: string): Promise<void>;
+  /** Ends a member's access, and that of the current link, which they may still have. */
+  shutOut(code: string, member: string): Promise<void>;
+  invite(code: string): Promise<string | null>;
+  /** Replaces the group's invite. The one before stops working. */
+  setInvite(code: string, invite: string | null): Promise<void>;
+  /** Uses an invite. Returns the group's code, or null if the invite does not work. */
+  enter(invite: string): Promise<string | null>;
 }
 
 declare const __FIREBASE__: { apiKey: string; projectId: string } | null | undefined;
@@ -29,35 +47,73 @@ export const sharingAvailable = firebase !== null;
 /** The Google account in use, or null. */
 export const account = signal<Account | null>(null);
 
-/** Shared groups in this browser, by group id. */
+/** True from signing in until what the account has is on this device. */
+export const arriving = signal(false);
+
+/** The name of a group somebody just took you out of. */
+export const removedFrom = signal<string | null>(null);
+
+const everything = () => run<SharedGroupInfo[]>("list_shared_groups");
+
+/** Groups kept online, by group id. */
 export const sharedGroups = computed(() => {
   void version.value;
-  return new Map(run<SharedGroupInfo[]>("list_shared_groups").map((info) => [info.group_id, info]));
+  return new Map(everything().filter((info) => info.code !== PERSONAL).map((info) => [info.group_id, info]));
 });
 
 export type SyncStatus = "saving" | "saved" | "offline";
 export const syncStatus = signal<Record<string, SyncStatus>>({});
+/** All of it together. */
+export const overallStatus = computed((): SyncStatus => {
+  const all = Object.values(syncStatus.value);
+  return all.includes("offline") ? "offline" : all.includes("saving") || all.length === 0 ? "saving" : "saved";
+});
 const setStatus = (group: string, status: SyncStatus) => {
   if (syncStatus.value[group] !== status) syncStatus.value = { ...syncStatus.value, [group]: status };
 };
 
 const RETRY_MS = 15_000;
 const FORGET = "splitwiser.forget";
+/** Among the listeners, the one for the list of groups. */
+const GROUPS = "groups";
 
 let cloud: Cloud | null = null;
+/** The account's groups as the server last told us, or null when it has not yet. */
+let known: Map<string, string> | null = null;
 const listeners = new Map<string, () => void>();
+/** Groups that cannot be opened here, so as not to try again and again. */
+const unusable = new Set<string>();
 let syncing: Promise<void> | null = null;
 let again = false;
 let retry: ReturnType<typeof setTimeout> | undefined;
 
-/** Starts keeping this browser's shared groups in step. Null stops it, for example after signing out. */
-export function connect(next: Cloud | null) {
+/** Makes everything on this device belong to the account, and keeps the two in step. Null stops that. */
+export function connect(next: Cloud | null, user: Account | null) {
   listeners.forEach((stop) => stop());
   listeners.clear();
+  unusable.clear();
   clearTimeout(retry);
   cloud = next;
+  known = null;
   syncStatus.value = {};
-  if (cloud) void syncNow();
+  account.value = user;
+  arriving.value = false;
+  if (!next || !user) return;
+  run("use_account", { account_id: user.id, name: user.name, email: user.email });
+  arriving.value = personal()?.cursor_ms === 0;
+  void syncNow();
+}
+
+const personal = () => everything().find((info) => info.code === PERSONAL);
+
+/** Resolves once what the account has is here. Returns how many groups there are. */
+export async function arrived(): Promise<number> {
+  if (arriving.peek()) await new Promise<void>((resolve) => {
+    const stop = arriving.subscribe((busy) => {
+      if (!busy) resolve(), queueMicrotask(() => stop());
+    });
+  });
+  return sharedGroups.peek().size;
 }
 
 /** Sends whatever changed. Call it after any edit; calls that overlap become one more round. */
@@ -77,70 +133,147 @@ export function syncNow(): Promise<void> {
 }
 
 function retryLater() {
+  arriving.value = false;
   clearTimeout(retry);
   retry = setTimeout(() => void syncNow(), RETRY_MS);
 }
 
 async function round() {
   const server = cloud;
-  if (!server) return;
-  const shared = sharedGroups.peek();
-  for (const [group, stop] of listeners) {
-    if (!shared.has(group)) {
-      stop();
-      listeners.delete(group);
-    }
-  }
+  // Another tab can have signed out a moment ago.
+  if (!server || !personal()) return;
   let complete = true;
-  for (const info of shared.values()) {
-    if (!listeners.has(info.group_id)) listen(server, info);
-    complete = (await send(server, info)) && complete;
+  const attempt = async (work: () => Promise<unknown>) => {
+    try {
+      await work();
+    } catch {
+      complete = false;
+    }
+    return server === cloud && personal() !== undefined;
+  };
+
+  if (!listeners.has(GROUPS)) {
+    listeners.set(GROUPS, server.watchGroups((groups) => {
+      known = groups;
+      void syncNow();
+    }, lost(GROUPS)));
   }
   for (const code of toForget()) {
-    await server.forget(code).then(
-      () => localStorage.setItem(FORGET, JSON.stringify(toForget().filter((other) => other !== code))),
-      () => (complete = false),
-    );
+    if (!(await attempt(async () => {
+      await server.leave(code);
+      known?.delete(code);
+      localStorage.setItem(FORGET, JSON.stringify(toForget().filter((other) => other !== code)));
+    }))) return;
   }
-  if (!complete && server === cloud) retryLater();
-}
+  const groupsAreHere = known !== null;
+  if (!(await attempt(() => followAccount(server)))) return;
+  // What the account already has comes first, or a new device would overwrite it with nothing.
+  if (personal()!.cursor_ms === 0) {
+    if (!(await attempt(async () => merge(PERSONAL, await server.fetch(PERSONAL))))) return;
+    if (personal()!.cursor_ms === 0) return retryLater();
+  }
+  for (const { group } of run<GroupSummary[]>("list_groups", { include_archived: true })) {
+    if (!sharedGroups.peek().has(group.id)) run("share_group", { group_id: group.id });
+  }
 
-function listen(server: Cloud, info: SharedGroupInfo) {
-  const group = info.group_id;
-  const stop = server.listen(info.code, info.cursor_ms, (batch) => merge(group, batch), () => {
+  const all = everything();
+  for (const [group, stop] of listeners) {
+    if (group === GROUPS || all.some((info) => info.group_id === group)) continue;
+    stop();
     listeners.delete(group);
-    setStatus(group, "offline");
-    retryLater();
-  });
-  listeners.set(group, stop);
+  }
+  for (const info of all) {
+    complete = (await exchange(server, info)) && complete;
+    if (server !== cloud) return;
+  }
+  if (!complete) retryLater();
+  else if (groupsAreHere) arriving.value = false;
 }
 
-function merge(group: string, batch: Batch) {
-  // The group may have been deleted here a moment ago.
-  if (batch.records.length === 0 || !sharedGroups.peek().has(group)) return;
-  run("apply_shared_records", { group_id: group, records: batch.records, cursor_ms: batch.cursor });
+/** Another device may have added or deleted groups. */
+async function followAccount(server: Cloud) {
+  if (!known) return;
+  const groups = known;
+  const here = new Set<string>();
+  for (const info of everything()) {
+    here.add(info.code);
+    if (info.code !== PERSONAL && info.online && !groups.has(info.code)) run("drop_shared_group", { group_id: info.group_id });
+  }
+  for (const [code, member] of groups) {
+    if (!here.has(code) && !unusable.has(code) && !toForget().includes(code)) await bringBack(server, code, member);
+  }
 }
 
-/** True once the server has everything from this browser. */
-async function send(server: Cloud, { group_id, code }: SharedGroupInfo): Promise<boolean> {
-  if (!sharedGroups.peek().has(group_id)) return true;
-  const changes = run<SharedRecord[]>("shared_changes", { group_id });
-  if (changes.length > 0) {
-    setStatus(group_id, "saving");
+async function bringBack(server: Cloud, code: string, member: string) {
+  let batch: Batch;
+  try {
+    batch = await server.fetch(code);
+  } catch (problem) {
+    if (!(problem instanceof NotAllowed)) throw problem;
     try {
-      markPushed(group_id, await server.push(code, changes));
-    } catch {
-      setStatus(group_id, "offline");
-      return false;
+      await server.open(code, member, true);
+      batch = await server.fetch(code);
+    } catch (refused) {
+      if (!(refused instanceof NotAllowed)) throw refused;
+      return server.leave(code);
     }
   }
-  setStatus(group_id, "saved");
-  return true;
+  try {
+    const { id } = run<Group>("join_shared_group", { code, records: batch.records, member_id: member, cursor_ms: batch.cursor });
+    run("mark_group_online", { group_id: id });
+  } catch (problem) {
+    if (!(problem instanceof EngineError)) throw problem;
+    unusable.add(code);
+  }
 }
 
-function markPushed(group_id: string, records: SharedRecord[]) {
-  if (!sharedGroups.peek().has(group_id)) return;
-  run("mark_shared_pushed", { group_id, records: records.map((record) => ({ id: record.id, version: record.version })) });
+const lost = (listener: string) => () => {
+  listeners.delete(listener);
+  retryLater();
+};
+
+function merge(group_id: string, { records, cursor }: Batch) {
+  // The group may have been deleted here a moment ago.
+  if (!everything().some((info) => info.group_id === group_id)) return;
+  if (records.length > 0 || group_id === PERSONAL) run("apply_shared_records", { group_id, records, cursor_ms: cursor });
+}
+
+/** True once the server has everything of this group from this browser. */
+async function exchange(server: Cloud, { group_id, code, self_member_id, cursor_ms, online }: SharedGroupInfo): Promise<boolean> {
+  try {
+    if (!online) {
+      await server.open(code, self_member_id, cursor_ms > 0);
+      if (server !== cloud) return false;
+      run("mark_group_online", { group_id });
+    }
+    if (!listeners.has(group_id)) {
+      listeners.set(group_id, server.listen(code, cursor_ms, (batch) => merge(group_id, batch), lost(group_id)));
+    }
+    if (!everything().some((info) => info.group_id === group_id)) return true;
+    const changes = run<SharedRecord[]>("shared_changes", { group_id });
+    if (changes.length > 0) {
+      setStatus(group_id, "saving");
+      for (const change of changes) {
+        if (change.kind === "member" && JSON.parse(change.body).removed) await server.shutOut(code, change.id.slice("member:".length));
+      }
+      const stored = await server.push(code, changes);
+      if (server !== cloud || !everything().some((info) => info.group_id === group_id)) return true;
+      run("mark_shared_pushed", { group_id, records: stored.map(({ id, version }) => ({ id, version })) });
+    }
+    setStatus(group_id, "saved");
+    return true;
+  } catch (problem) {
+    if (server !== cloud) return false;
+    if (problem instanceof NotAllowed && code !== PERSONAL && !(await server.isIn(code).catch(() => true))) {
+      const name = run<GroupSummary[]>("list_groups", { include_archived: true }).find(({ group }) => group.id === group_id)?.group.name;
+      run("drop_shared_group", { group_id });
+      removedFrom.value = name ?? null;
+      await server.leave(code).catch(() => {});
+      return true;
+    }
+    setStatus(group_id, "offline");
+    return false;
+  }
 }
 
 function online(): Cloud {
@@ -151,55 +284,32 @@ function online(): Cloud {
 /** New browsers call the owner "You", which means nothing to anyone else. */
 export const needsName = (user: User) => ["", "you"].includes(user.name.trim().toLowerCase());
 
-/** After signing in: fills in the profile and brings back this account's groups. Returns how many came back. */
-export async function welcomeBack(user: Account): Promise<number> {
+/** The code for a link that lets others in: the current one, or a new one if there is none. */
+export async function inviteTo(group_id: string): Promise<string> {
   const server = online();
-  const me = run<User>("get_profile");
-  // Fill in what is missing, but keep a name the user chose.
-  run("update_profile", {
-    name: (needsName(me) && user.name?.trim()) || null,
-    email: (!me.email && user.email) || null,
-  });
-  const here = [...sharedGroups.peek().values()];
-  await Promise.all(here.map((info) => server.remember(info.code, info.self_member_id)));
-  let back = 0;
-  for (const { code, member } of await server.remembered()) {
-    if (here.some((info) => info.code === code)) continue;
-    try {
-      const batch = await server.fetch(code);
-      run("join_shared_group", { code, records: batch.records, member_id: member, cursor_ms: batch.cursor });
-      back += 1;
-    } catch {
-      // One group that cannot be read must not keep the others away.
-    }
-  }
-  void syncNow();
-  return back;
+  await syncNow();
+  const info = sharedGroups.peek().get(group_id);
+  if (!info?.online) throw new Error("No connection. Check your internet and try again.");
+  const current = await server.invite(info.code);
+  if (current) return current;
+  const { code } = run<{ code: string }>("new_code");
+  await server.setInvite(info.code, code);
+  return code;
 }
 
-/** Puts a group online and returns the code that lets others in. */
-export async function shareGroup(group_id: string, your_name: string | null): Promise<string> {
-  const server = online();
-  const info = run<SharedGroupInfo>("share_group", { group_id, your_name });
-  try {
-    markPushed(group_id, await server.push(info.code, run("shared_changes", { group_id })));
-  } catch (error) {
-    // A code that leads nowhere would only confuse people, so do not leave it half shared.
-    run("stop_sharing", { group_id });
-    throw error;
-  }
-  server.remember(info.code, info.self_member_id).catch(() => {});
-  void syncNow();
-  return info.code;
-}
+/** From now on the link lets nobody in. Whoever is in the group already stays. */
+export const cancelInvite = async (group_id: string) => online().setInvite(sharedGroups.peek().get(group_id)!.code, null);
 
-/** A group found by its code, not joined yet. */
+/** A group found through a link, not joined yet. */
 export interface Found { code: string; preview: SharedGroupPreview; batch: Batch }
 
 export const codeIn = (text: string) => run<{ code: string | null }>("find_share_code", { text }).code;
 
-export async function findGroup(code: string): Promise<Found> {
-  const batch = await online().fetch(code);
+export async function findGroup(invite: string): Promise<Found> {
+  const server = online();
+  const code = await server.enter(invite);
+  if (!code) throw new Error("This link does not work any more. Ask for a new one.");
+  const batch = await server.fetch(code);
   return { code, batch, preview: run("preview_shared_group", { records: batch.records }) };
 }
 
@@ -207,15 +317,13 @@ export function joinGroup(found: Found, member_id: string | null, your_name: str
   const group = run<Group>("join_shared_group", {
     code: found.code, records: found.batch.records, member_id, your_name, cursor_ms: found.batch.cursor,
   });
-  const info = sharedGroups.peek().get(group.id);
-  if (info) cloud?.remember(info.code, info.self_member_id).catch(() => {});
   void syncNow();
   return group;
 }
 
 const toForget = (): string[] => JSON.parse(localStorage.getItem(FORGET) ?? "[]");
 
-/** Runs something that takes a group off this browser, so that it does not come back at the next sign-in. */
+/** Runs something that deletes a group here, and takes it out of the account too. */
 export function groupDeleted(group_id: string, action: () => void) {
   const code = sharedGroups.peek().get(group_id)?.code;
   action();
@@ -223,5 +331,14 @@ export function groupDeleted(group_id: string, action: () => void) {
   void syncNow();
 }
 
-/** Leaves the group as it is here and for everyone else, but no longer connected. */
-export const stopSharing = (group_id: string) => groupDeleted(group_id, () => run("stop_sharing", { group_id }));
+/** True while something on this device is not online yet, and would be lost by signing out. */
+export const unsaved = () =>
+  toForget().length > 0 ||
+  everything().some((info) => !info.online || run<SharedRecord[]>("shared_changes", { group_id: info.group_id }).length > 0);
+
+/** Empties this device. The account keeps what is online. */
+export function forgetDevice() {
+  connect(null, null);
+  run("sign_out");
+  localStorage.removeItem(FORGET);
+}

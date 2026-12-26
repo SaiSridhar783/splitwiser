@@ -3,7 +3,7 @@ import { addDueBills, run, useQuery } from "../engine.ts";
 import { firstName, joined, money, nameOf, peopleCount, type People } from "../format.ts";
 import { groupColor, groupTypes } from "../icons.tsx";
 import { go } from "../router.ts";
-import { sharingAvailable } from "../sync.ts";
+import { arriving, sharingAvailable } from "../sync.ts";
 import type { Bootstrap, DebtEdge, FriendSummary, Group, GroupSummary, GroupType, SplitMode, User } from "../types.ts";
 import {
   AddPerson, Avatar, Button, Card, Choices, CurrencyChips, Dialog, Empty, ErrorBanner, Field, IconButton, Page,
@@ -49,7 +49,7 @@ export function Groups() {
     }>
       <ErrorBanner message={error} onDismiss={dismiss} />
       {friends.length + groups.length === 0
-        ? (
+        ? arriving.value ? <p class="page-note" role="status">Getting your groups</p> : (
           <Welcome
             onCreateGroup={() => setCreating(true)}
             onLoadSample={() => attempt(() => { run("load_sample_data"); addDueBills(); })}

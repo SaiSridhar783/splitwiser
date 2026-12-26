@@ -6,7 +6,7 @@ import { addDueBills, startEngine, version } from "./engine.ts";
 import { watchInstall } from "./install.ts";
 import { startRouter } from "./router.ts";
 import { resumeSignIn } from "./sign-in.ts";
-import { sharingAvailable, syncNow } from "./sync.ts";
+import { removedFrom, sharingAvailable, syncNow } from "./sync.ts";
 import { messageOf, say } from "./ui.tsx";
 import "./styles.css";
 
@@ -31,6 +31,9 @@ async function start() {
     effect(() => {
       void version.value;
       void syncNow();
+    });
+    effect(() => {
+      if (removedFrom.value) say(`You were taken out of ${removedFrom.value}`);
     });
     addEventListener("online", () => void syncNow());
     resumeSignIn().catch((error) => {
