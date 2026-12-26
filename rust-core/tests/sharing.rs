@@ -348,7 +348,8 @@ fn sharing_needs_a_name_and_ends_cleanly() {
     replacement.ok("import_backup_json", json!({ "json_content": backup }));
     assert_eq!(replacement.ok("list_shared_groups", json!({}))[0]["code"], first["code"]);
 
-    phone.ok("stop_sharing", json!({ "group_id": group }));
+    phone.ok("drop_shared_group", json!({ "group_id": group }));
+    assert_eq!(phone.ok("list_groups", json!({ "include_archived": true })), json!([]));
     assert_eq!(phone.ok("list_shared_groups", json!({})), json!([]));
     assert_eq!(phone.call("shared_changes", json!({ "group_id": group }))["error"]["code"], "not_found");
 }

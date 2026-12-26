@@ -148,5 +148,6 @@ pub fn empty_state() -> AppState {
         fx_rates: default_fx_rates(),
         budgets: Vec::new(),
         shared_groups: Vec::new(),
+        account_id: None,
     }
 }

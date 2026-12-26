@@ -1,9 +1,10 @@
-//! Groups shared between phones.
+//! Keeps an account's data the same on every device, and groups the same for everyone in them.
 //!
-//! A shared group is a set of small records (the group, its members, each expense, each payment)
-//! kept on a server under a secret code. Every phone keeps a full copy and works offline; this
-//! module works out which records changed here and merges the ones that changed elsewhere. It does
-//! no networking.
+//! A group is a set of small records (the group, its members, each expense, each payment) kept on a
+//! server. What is yours alone (friends, costs outside groups, recurring bills, budgets, your profile)
+//! is another such set, called [`PERSONAL`]. Every device keeps a full copy and works offline; this
+//! module works out which records changed here and merges the ones that changed elsewhere. It does no
+//! networking.
 //!
 //! On every phone the owner is `u_self`, so ids are translated on the way out and in: in a shared
 //! group each person has one id everybody agrees on, and [`SharedGroup::self_member_id`] says which
@@ -13,9 +14,12 @@ use crate::activity::{expense_user_net_impact, make_activity, settlement_user_ne
 use crate::currency::format_minor_amount;
 use crate::export::validate_state_integrity;
 use crate::models::*;
+use crate::sample_data::build_sample_state;
 use crate::service::AVATAR_PALETTE;
+use crate::splits::compute_shares;
+use crate::store::empty_state;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 /// No vowels, and no letters that look like digits, so codes are easy to read out and spell nothing.
@@ -23,6 +27,10 @@ const CODE_ALPHABET: &[u8] = b"23456789BCDFGHJKLMNPQRSTVWXYZ";
 const CODE_LENGTH: usize = 24;
 const MAX_BODY_BYTES: usize = 100_000;
 const GROUP_RECORD: &str = "group";
+const PROFILE_RECORD: &str = "profile";
+
+/// Stands in for the group id and code of what is yours alone. In there you are `u_self` everywhere.
+pub const PERSONAL: &str = "personal";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct GroupBody {
@@ -45,6 +53,18 @@ struct MemberBody {
     joined: bool,
     #[serde(default)]
     removed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ProfileBody {
+    name: String,
+    email: Option<String>,
+    phone: Option<String>,
+    upi_id: Option<String>,
+    avatar_color: String,
+    default_currency: String,
+    fx_rates: BTreeMap<String, f64>,
+    archived: BTreeSet<String>,
 }
 
 pub fn new_code() -> String {
@@ -122,13 +142,77 @@ fn json<T: Serialize>(value: &T) -> Result<String, CoreError> {
     serde_json::to_string(value).map_err(|e| CoreError::Internal(e.to_string()))
 }
 
+/// A record as it should look on the server, and what tells whether it was edited here.
+struct Outgoing { id: String, kind: SharedRecordKind, body: String, hash: String }
+
+impl Outgoing {
+    fn new(id: String, kind: SharedRecordKind, body: String) -> Self {
+        Outgoing { hash: fingerprint(&body), id, kind, body }
+    }
+
+    /// For something with fields that are not ours to change: only `ours` counts as an edit. Two devices
+    /// that both had a say would otherwise keep overwriting each other.
+    fn owned_elsewhere(self, ours: &str) -> Self {
+        Outgoing { hash: fingerprint(ours), ..self }
+    }
+}
+
+/// Everything of yours alone as it should look on the server. A body of `null` means it was removed.
+fn personal_records(state: &AppState, shared: &SharedGroup) -> Result<Vec<Outgoing>, CoreError> {
+    let me = state.users.iter().find(|u| u.is_current_user).ok_or_else(|| CoreError::Internal("no current user".to_string()))?;
+    let mut out = vec![Outgoing::new(PROFILE_RECORD.to_string(), SharedRecordKind::Profile, json(&ProfileBody {
+        name: me.name.clone(),
+        email: me.email.clone(),
+        phone: me.phone.clone(),
+        upi_id: me.upi_id.clone(),
+        avatar_color: me.avatar_color.clone(),
+        default_currency: state.settings.default_currency.clone(),
+        fx_rates: state.fx_rates.rates.clone(),
+        archived: state.groups.iter().filter(|g| g.is_archived).map(|g| g.id.clone()).collect(),
+    })?)];
+    for user in state.users.iter().filter(|u| !u.is_current_user) {
+        let record = Outgoing::new(format!("person:{}", user.id), SharedRecordKind::Person, json(user)?);
+        out.push(if in_a_group(state, &user.id) { record.owned_elsewhere(&json(&(&user.email, &user.phone))?) } else { record });
+    }
+    for e in state.expenses.iter().filter(|e| e.group_id.is_none()) {
+        out.push(Outgoing::new(e.id.clone(), SharedRecordKind::Expense, json(&Expense { receipt_uri: None, ..e.clone() })?));
+    }
+    for s in state.settlements.iter().filter(|s| s.group_id.is_none()) {
+        out.push(Outgoing::new(s.id.clone(), SharedRecordKind::Settlement, json(s)?));
+    }
+    for rule in &state.recurring_rules {
+        out.push(Outgoing::new(format!("rule:{}", rule.id), SharedRecordKind::Rule, json(rule)?));
+    }
+    for budget in &state.budgets {
+        out.push(Outgoing::new(format!("budget:{}", budget.id), SharedRecordKind::Budget, json(budget)?));
+    }
+    let here: BTreeSet<String> = out.iter().map(|record| record.id.clone()).collect();
+    for id in shared.synced.keys().filter(|id| !here.contains(*id)) {
+        let kind = match id.split_once(':') {
+            Some(("person", _)) => SharedRecordKind::Person,
+            Some(("rule", _)) => SharedRecordKind::Rule,
+            Some(("budget", _)) => SharedRecordKind::Budget,
+            _ => continue,
+        };
+        out.push(Outgoing::new(id.clone(), kind, "null".to_string()));
+    }
+    Ok(out)
+}
+
+fn in_a_group(state: &AppState, user_id: &str) -> bool {
+    state.groups.iter().any(|g| g.member_ids.iter().any(|m| m == user_id))
+}
+
 /// Everything in the group as it should look on the server.
-fn current_records(state: &AppState, shared: &SharedGroup) -> Result<Vec<(String, SharedRecordKind, String)>, CoreError> {
+fn current_records(state: &AppState, shared: &SharedGroup) -> Result<Vec<Outgoing>, CoreError> {
+    if shared.group_id == PERSONAL {
+        return personal_records(state, shared);
+    }
     let gid = shared.group_id.as_str();
     let me = shared.self_member_id.as_str();
     let group = state.groups.iter().find(|g| g.id == gid)
         .ok_or_else(|| CoreError::NotFound(format!("group '{gid}' not found")))?;
-    let mut out = vec![(
+    let mut out = vec![Outgoing::new(
         GROUP_RECORD.to_string(),
         SharedRecordKind::Group,
         json(&GroupBody {
@@ -158,7 +242,9 @@ fn current_records(state: &AppState, shared: &SharedGroup) -> Result<Vec<(String
             removed,
             id: id.clone(),
         };
-        out.push((member_record_id(&id), SharedRecordKind::Member, json(&body)?));
+        let record = Outgoing::new(member_record_id(&id), SharedRecordKind::Member, json(&body)?);
+        // Whoever has joined decides on their own name and details.
+        out.push(if body.joined && id != me { record.owned_elsewhere(if removed { "removed" } else { "joined" }) } else { record });
     }
 
     for e in state.expenses.iter().filter(|e| e.group_id.as_deref() == Some(gid)) {
@@ -166,13 +252,13 @@ fn current_records(state: &AppState, shared: &SharedGroup) -> Result<Vec<(String
         // Photos stay on the phone that took them, and only the phone with the rule repeats it.
         e.receipt_uri = None;
         e.recurring_rule_id = None;
-        out.push((e.id.clone(), SharedRecordKind::Expense, json(&e)?));
+        out.push(Outgoing::new(e.id.clone(), SharedRecordKind::Expense, json(&e)?));
     }
     for s in state.settlements.iter().filter(|s| s.group_id.as_deref() == Some(gid)) {
         let mut s = s.clone();
         s.from_user_id = to_shared(&s.from_user_id, me);
         s.to_user_id = to_shared(&s.to_user_id, me);
-        out.push((s.id.clone(), SharedRecordKind::Settlement, json(&s)?));
+        out.push(Outgoing::new(s.id.clone(), SharedRecordKind::Settlement, json(&s)?));
     }
     Ok(out)
 }
@@ -190,8 +276,7 @@ pub fn collect_changes(state: &mut AppState, group_id: &str) -> Result<Vec<Share
     let shared = &mut state.shared_groups[index];
     let now = now_ms();
     let mut out = Vec::new();
-    for (id, kind, body) in records {
-        let hash = fingerprint(&body);
+    for Outgoing { id, kind, body, hash } in records {
         let synced = shared.synced.get(&id);
         if synced.is_some_and(|v| v.hash == hash) {
             shared.pending.remove(&id);
@@ -223,41 +308,106 @@ pub fn mark_pushed(state: &mut AppState, req: &MarkSharedPushedRequest) -> Resul
     Ok(())
 }
 
-/// Merges records from the server. The newest version of each record wins; anything malformed is
-/// skipped so one bad record cannot block a group. Returns whether anything visible changed.
-pub fn apply_records(state: &mut AppState, group_id: &str, mut records: Vec<SharedRecord>, announce: bool) -> Result<bool, CoreError> {
+/// Merges what the server sent and remembers how far this device has got. Returns whether anything visible changed.
+pub fn receive(state: &mut AppState, group_id: &str, records: Vec<SharedRecord>, cursor_ms: i64) -> Result<bool, CoreError> {
     let index = shared_index(state, group_id)?;
+    let first_time = group_id == PERSONAL && state.shared_groups[index].cursor_ms == 0;
+    let merged = apply_records(state, group_id, records, !first_time)?;
+    if first_time {
+        add_history(state, None);
+    }
+    // Something of yours can arrive before the group it belongs to. It is asked for again until it fits.
+    if merged.complete || first_time || group_id != PERSONAL {
+        let shared = &mut state.shared_groups[index];
+        // Never 0 again, even if the account was empty: that is how a device knows it has looked.
+        shared.cursor_ms = shared.cursor_ms.max(if merged.complete || group_id != PERSONAL { cursor_ms } else { 1 }).max(1);
+    }
+    Ok(merged.changed)
+}
+
+struct Merged { changed: bool, complete: bool }
+
+/// The newest version of each record wins; anything malformed is skipped so one bad record cannot
+/// block the rest.
+fn apply_records(state: &mut AppState, group_id: &str, mut records: Vec<SharedRecord>, announce: bool) -> Result<Merged, CoreError> {
+    let index = shared_index(state, group_id)?;
+    let shared = &state.shared_groups[index];
+    records.retain(|r| {
+        shared.synced.get(&r.id).is_none_or(|s| r.version > s.version) && shared.pending.get(&r.id).is_none_or(|p| r.version >= p.version)
+    });
     records.sort_by_key(|r| (r.kind, r.version));
+
+    let before = state.clone();
+    let all: Result<Vec<bool>, CoreError> = records.iter().map(|r| apply_one(state, index, r, announce)).collect();
+    let mut skipped = BTreeSet::new();
     let mut changed = false;
+    if let Ok(changes) = all.and_then(|changes| validate_state_integrity(state).map(|()| changes)) {
+        changed = changes.contains(&true);
+    } else {
+        // Something in there is wrong, so find out what by going one at a time.
+        *state = before;
+        for record in &records {
+            let before = state.clone();
+            match apply_one(state, index, record, announce).and_then(|c| validate_state_integrity(state).map(|()| c)) {
+                Ok(did_change) => changed |= did_change,
+                Err(_) => {
+                    *state = before;
+                    skipped.insert(record.id.clone());
+                }
+            }
+        }
+    }
+
     let mut merged = BTreeSet::new();
+    let shared = &mut state.shared_groups[index];
     for record in records {
-        let shared = &state.shared_groups[index];
-        if shared.synced.get(&record.id).is_some_and(|s| record.version <= s.version)
-            || shared.pending.get(&record.id).is_some_and(|p| record.version < p.version)
-        {
+        // In a group a skipped record is remembered too, and stays skipped until someone sends a newer version.
+        if group_id == PERSONAL && skipped.contains(&record.id) {
             continue;
         }
-        let before = state.clone();
-        let applied = apply_one(state, index, &record, announce).and_then(|c| validate_state_integrity(state).map(|()| c));
-        match applied {
-            Ok(did_change) => changed |= did_change,
-            Err(_) => *state = before,
-        }
-        // A skipped record is remembered too, and stays skipped until someone sends a newer version.
-        let shared = &mut state.shared_groups[index];
         shared.pending.remove(&record.id);
         shared.synced.insert(record.id.clone(), RecordVersion { version: record.version, hash: String::new() });
         merged.insert(record.id);
     }
     // Remember each one in the form this phone would send, so that it does not look like an edit made here.
-    for (id, _, body) in current_records(state, &state.shared_groups[index])? {
+    for Outgoing { id, hash, .. } in current_records(state, &state.shared_groups[index])? {
         if merged.contains(&id) {
             if let Some(synced) = state.shared_groups[index].synced.get_mut(&id) {
-                synced.hash = fingerprint(&body);
+                synced.hash = hash;
             }
         }
     }
-    Ok(changed)
+    Ok(Merged { changed, complete: skipped.is_empty() })
+}
+
+/// Fills the activity list of a device that has just been given a group, or your own things.
+fn add_history(state: &mut AppState, group_id: Option<&str>) {
+    let name = |id: &str| state.users.iter().find(|u| u.id == id)
+        .map_or_else(|| "Someone".to_string(), |u| if u.is_current_user { "You".to_string() } else { u.name.clone() });
+    let mut past: Vec<ActivityItem> = Vec::new();
+    for e in state.expenses.iter().filter(|e| !e.is_deleted && e.group_id.as_deref() == group_id) {
+        past.push(ActivityItem {
+            timestamp: e.created_at.clone(),
+            ..make_activity(
+                ActivityType::ExpenseAdded, e.created_by.clone(), e.group_id.clone(), Some(e.id.clone()), None,
+                format!("{} added \"{}\" ({})", name(&e.created_by), e.description, format_minor_amount(e.total_minor, &e.currency)),
+                Some(e.currency.clone()), Some(expense_user_net_impact(e, CURRENT_USER_ID)),
+            )
+        });
+    }
+    for s in state.settlements.iter().filter(|s| !s.is_deleted && s.group_id.as_deref() == group_id) {
+        let to = name(&s.to_user_id);
+        past.push(ActivityItem {
+            timestamp: s.created_at.clone(),
+            ..make_activity(
+                ActivityType::SettlementAdded, s.from_user_id.clone(), s.group_id.clone(), None, Some(s.id.clone()),
+                format!("{} paid {} {}", name(&s.from_user_id), if to == "You" { "you" } else { &to }, format_minor_amount(s.amount_minor, &s.currency)),
+                Some(s.currency.clone()), Some(settlement_user_net_impact(s, CURRENT_USER_ID)),
+            )
+        });
+    }
+    past.retain(|item| !state.activities.iter().any(|old| old.expense_id == item.expense_id && old.settlement_id == item.settlement_id));
+    state.activities.append(&mut past);
 }
 
 fn bad(what: &str) -> CoreError {
@@ -272,8 +422,15 @@ fn parse<'a, T: Deserialize<'a>>(record: &'a SharedRecord) -> Result<T, CoreErro
 }
 
 fn apply_one(state: &mut AppState, index: usize, record: &SharedRecord, announce: bool) -> Result<bool, CoreError> {
-    let gid = state.shared_groups[index].group_id.clone();
     let me = state.shared_groups[index].self_member_id.clone();
+    let personal = state.shared_groups[index].group_id == PERSONAL;
+    // What is yours alone is in no group.
+    let group_id = Some(state.shared_groups[index].group_id.clone()).filter(|_| !personal);
+    let belongs = matches!(record.kind, SharedRecordKind::Expense | SharedRecordKind::Settlement)
+        || personal != matches!(record.kind, SharedRecordKind::Group | SharedRecordKind::Member);
+    if !belongs {
+        return Err(bad("something that does not belong here"));
+    }
     let actor = to_local(&record.by, &me);
     let actor_name = |state: &AppState| {
         state.users.iter().find(|u| u.id == actor)
@@ -281,6 +438,7 @@ fn apply_one(state: &mut AppState, index: usize, record: &SharedRecord, announce
     };
     match record.kind {
         SharedRecordKind::Group => {
+            let gid = group_id.unwrap_or_default();
             let body: GroupBody = parse(record)?;
             if body.id != gid {
                 return Err(bad("another group's id"));
@@ -303,20 +461,24 @@ fn apply_one(state: &mut AppState, index: usize, record: &SharedRecord, announce
         }
         SharedRecordKind::Expense => {
             let body: Expense = parse(record)?;
-            if body.id != record.id || expense_people(&body).contains(CURRENT_USER_ID) {
+            if body.id != record.id || (!personal && expense_people(&body).contains(CURRENT_USER_ID)) {
                 return Err(bad("invalid ids"));
             }
             let mut e = map_expense(body, |id| to_local(id, &me));
-            e.group_id = Some(gid.clone());
+            e.group_id = group_id.clone();
             e.receipt_uri = None;
-            e.recurring_rule_id = None;
-            ensure_people(state, &gid, expense_people(&e));
+            if !personal {
+                e.recurring_rule_id = None;
+            }
+            ensure_people(state, group_id.as_deref(), expense_people(&e));
             let old = state.expenses.iter().position(|x| x.id == e.id);
             let verb = match old.map(|i| &state.expenses[i]) {
-                Some(x) if x.group_id.as_deref() != Some(gid.as_str()) => return Err(bad("an id from outside the group")),
+                Some(x) if !personal && x.group_id != group_id => return Err(bad("an id from outside the group")),
                 Some(x) => {
                     e.receipt_uri = x.receipt_uri.clone();
-                    e.recurring_rule_id = x.recurring_rule_id.clone();
+                    if !personal {
+                        e.recurring_rule_id = x.recurring_rule_id.clone();
+                    }
                     if *x == e {
                         return Ok(false);
                     }
@@ -330,7 +492,7 @@ fn apply_one(state: &mut AppState, index: usize, record: &SharedRecord, announce
             };
             if announce && !(old.is_none() && e.is_deleted) {
                 state.activities.push(make_activity(
-                    verb.0, actor.clone(), Some(gid), Some(e.id.clone()), None,
+                    verb.0, actor.clone(), group_id, Some(e.id.clone()), None,
                     format!("{} {} \"{}\" ({})", actor_name(state), verb.1, e.description, format_minor_amount(e.total_minor, &e.currency)),
                     Some(e.currency.clone()),
                     Some(expense_user_net_impact(&e, CURRENT_USER_ID)),
@@ -344,16 +506,16 @@ fn apply_one(state: &mut AppState, index: usize, record: &SharedRecord, announce
         }
         SharedRecordKind::Settlement => {
             let mut s: Settlement = parse(record)?;
-            if s.id != record.id || s.from_user_id == CURRENT_USER_ID || s.to_user_id == CURRENT_USER_ID {
+            if s.id != record.id || (!personal && [&s.from_user_id, &s.to_user_id].contains(&&CURRENT_USER_ID.to_string())) {
                 return Err(bad("invalid ids"));
             }
             s.from_user_id = to_local(&s.from_user_id, &me);
             s.to_user_id = to_local(&s.to_user_id, &me);
-            s.group_id = Some(gid.clone());
-            ensure_people(state, &gid, BTreeSet::from([s.from_user_id.clone(), s.to_user_id.clone()]));
+            s.group_id = group_id.clone();
+            ensure_people(state, group_id.as_deref(), BTreeSet::from([s.from_user_id.clone(), s.to_user_id.clone()]));
             let old = state.settlements.iter().position(|x| x.id == s.id);
             let kind = match old.map(|i| &state.settlements[i]) {
-                Some(x) if x.group_id.as_deref() != Some(gid.as_str()) => return Err(bad("an id from outside the group")),
+                Some(x) if !personal && x.group_id != group_id => return Err(bad("an id from outside the group")),
                 Some(x) if *x == s => return Ok(false),
                 Some(x) if !x.is_deleted && s.is_deleted => ActivityType::SettlementDeleted,
                 Some(_) => ActivityType::SettlementUpdated,
@@ -369,7 +531,7 @@ fn apply_one(state: &mut AppState, index: usize, record: &SharedRecord, announce
                     _ => format!("{} changed the {amount} payment from {from} to {to}", actor_name(state)),
                 };
                 state.activities.push(make_activity(
-                    kind, actor.clone(), Some(gid), None, Some(s.id.clone()), summary,
+                    kind, actor.clone(), group_id, None, Some(s.id.clone()), summary,
                     Some(s.currency.clone()), Some(settlement_user_net_impact(&s, CURRENT_USER_ID)),
                 ));
             }
@@ -379,7 +541,58 @@ fn apply_one(state: &mut AppState, index: usize, record: &SharedRecord, announce
             }
             Ok(true)
         }
+        SharedRecordKind::Person => {
+            let person = parse::<Option<User>>(record)?;
+            if person.as_ref().is_some_and(|p| p.is_current_user || p.id == CURRENT_USER_ID) {
+                return Err(bad("an invalid person"));
+            }
+            // Their name and colour come from the group they are in.
+            let grouped = person.as_ref().is_some_and(|p| in_a_group(state, &p.id));
+            if let (true, Some(person)) = (grouped, &person) {
+                if let Some(known) = state.users.iter_mut().find(|u| u.id == person.id) {
+                    let changed = known.email != person.email || known.phone != person.phone;
+                    known.email = person.email.clone();
+                    known.phone = person.phone.clone();
+                    return Ok(changed);
+                }
+            }
+            replace(&mut state.users, record, person, |u| &u.id)
+        }
+        SharedRecordKind::Rule => replace(&mut state.recurring_rules, record, parse(record)?, |r| &r.id),
+        SharedRecordKind::Budget => replace(&mut state.budgets, record, parse(record)?, |b| &b.id),
+        SharedRecordKind::Profile => {
+            let body: ProfileBody = parse(record)?;
+            let before = state.clone();
+            if let Some(me) = state.users.iter_mut().find(|u| u.is_current_user) {
+                me.name = body.name;
+                me.email = body.email;
+                me.phone = body.phone;
+                me.upi_id = body.upi_id;
+                me.avatar_color = body.avatar_color;
+            }
+            state.settings.default_currency = body.default_currency;
+            state.fx_rates.rates = body.fx_rates;
+            state.groups.iter_mut().for_each(|g| g.is_archived = body.archived.contains(&g.id));
+            Ok(*state != before)
+        }
     }
+}
+
+/// Puts `next` in the place of the one the record is about, or takes that one out.
+fn replace<T: PartialEq>(list: &mut Vec<T>, record: &SharedRecord, next: Option<T>, id_of: impl Fn(&T) -> &String) -> Result<bool, CoreError> {
+    let id = record.id.split_once(':').map(|(_, id)| id).ok_or_else(|| bad("an invalid id"))?;
+    if next.as_ref().is_some_and(|n| id_of(n) != id) {
+        return Err(bad("an invalid id"));
+    }
+    let at = list.iter().position(|entry| id_of(entry) == id);
+    match (at, next) {
+        (Some(at), Some(next)) if list[at] == next => return Ok(false),
+        (Some(at), Some(next)) => list[at] = next,
+        (Some(at), None) => drop(list.remove(at)),
+        (None, Some(next)) => list.push(next),
+        (None, None) => return Ok(false),
+    }
+    Ok(true)
 }
 
 fn apply_member(state: &mut AppState, index: usize, body: &MemberBody) -> Result<bool, CoreError> {
@@ -430,21 +643,127 @@ fn new_person(id: &str, name: &str, upi_id: Option<String>, avatar_color: &str) 
 }
 
 /// An expense can arrive just before the person in it; they get a stand-in until their record does.
-fn ensure_people(state: &mut AppState, group_id: &str, ids: BTreeSet<String>) {
+fn ensure_people(state: &mut AppState, group_id: Option<&str>, ids: BTreeSet<String>) {
     for id in ids {
         if !state.users.iter().any(|u| u.id == id) {
             state.users.push(new_person(&id, "Someone", None, "#8E44AD"));
-            if let Some(group) = state.groups.iter_mut().find(|g| g.id == group_id) {
+            if let Some(group) = state.groups.iter_mut().find(|g| Some(g.id.as_str()) == group_id) {
                 group.member_ids.push(id);
             }
         }
     }
 }
 
-/// The id you already go by in another shared group, so friends see one of you and not two.
+/// The id you already go by in another group, so friends see one of you and not two. The first one comes
+/// from the account, so that it is the same on all your devices.
 fn my_shared_id(state: &AppState) -> String {
-    state.shared_groups.first()
-        .map_or_else(|| format!("u_{}", Uuid::new_v4().simple()), |s| s.self_member_id.clone())
+    state.shared_groups.iter().find(|s| s.group_id != PERSONAL).map_or_else(
+        || state.account_id.as_ref().map_or_else(
+            || format!("u_{}", Uuid::new_v4().simple()),
+            |account| format!("u_{}{}", fingerprint(account), fingerprint(&format!("member {account}"))),
+        ),
+        |s| s.self_member_id.clone(),
+    )
+}
+
+/// Makes this account the owner of everything on the device. What was added before signing in comes
+/// along; the examples do not, and neither does anything that belongs to somebody else.
+pub fn use_account(state: &mut AppState, req: &UseAccountRequest) -> Result<bool, CoreError> {
+    if state.account_id.as_ref() == Some(&req.account_id) {
+        return Ok(false);
+    }
+    if state.account_id.is_some() {
+        *state = signed_out(state);
+    }
+    remove_sample_data(state)?;
+    let filled = |text: &Option<String>| text.as_deref().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string);
+    let email = filled(&req.email);
+    let name = filled(&req.name).or_else(|| email.as_ref().and_then(|e| e.split('@').next()).map(str::to_string));
+    if let Some(name) = name.filter(|_| !has_real_name(state)) {
+        set_my_name(state, &name);
+    }
+    if let Some(me) = state.users.iter_mut().find(|u| u.is_current_user) {
+        me.email = me.email.take().or(email);
+    }
+    state.account_id = Some(req.account_id.clone());
+    state.shared_groups.retain(|s| s.group_id != PERSONAL);
+    state.shared_groups.push(SharedGroup { online: true, ..new_shared(PERSONAL, PERSONAL.to_string(), CURRENT_USER_ID.to_string()) });
+    Ok(true)
+}
+
+/// An empty device that keeps only the settings that are about the device itself.
+pub fn signed_out(state: &AppState) -> AppState {
+    let empty = empty_state();
+    AppState {
+        settings: AppSettings { default_currency: empty.settings.default_currency.clone(), ..state.settings.clone() },
+        ..empty
+    }
+}
+
+pub fn drop_group(state: &mut AppState, group_id: &str) {
+    let gone = |id: &Option<String>| id.as_deref() == Some(group_id);
+    // The device that removed the group has already decided what becomes of its bills.
+    if let Some(personal) = state.shared_groups.iter_mut().find(|s| s.group_id == PERSONAL) {
+        for rule in state.recurring_rules.iter().filter(|r| gone(&r.group_id)) {
+            personal.synced.remove(&format!("rule:{}", rule.id));
+            personal.pending.remove(&format!("rule:{}", rule.id));
+        }
+    }
+    state.recurring_rules.retain(|r| !gone(&r.group_id));
+    state.expenses.retain(|e| !gone(&e.group_id));
+    state.settlements.retain(|s| !gone(&s.group_id));
+    state.activities.retain(|a| !gone(&a.group_id));
+    state.groups.retain(|g| g.id != group_id);
+    state.shared_groups.retain(|s| s.group_id != group_id);
+}
+
+/// Takes out the examples and leaves whatever was added next to them.
+fn remove_sample_data(state: &mut AppState) -> Result<(), CoreError> {
+    let sample = build_sample_state()?;
+    let shared: BTreeSet<&String> = state.shared_groups.iter().map(|s| &s.group_id).collect();
+    let groups: Vec<String> = sample.groups.iter().map(|g| g.id.clone()).filter(|id| !shared.contains(id)).collect();
+    if !state.groups.iter().any(|g| groups.contains(&g.id)) && !state.users.iter().any(|u| u.id == "u_alex") {
+        return Ok(());
+    }
+    groups.iter().for_each(|id| drop_group(state, id));
+    state.expenses.retain(|e| e.group_id.is_some() || !sample.expenses.iter().any(|x| x.id == e.id));
+    state.settlements.retain(|s| s.group_id.is_some() || !sample.settlements.iter().any(|x| x.id == s.id));
+    state.recurring_rules.retain(|r| r.group_id.is_some() || !sample.recurring_rules.iter().any(|x| x.id == r.id));
+    state.budgets.retain(|b| !sample.budgets.iter().any(|x| x.id == b.id));
+    let kept: BTreeSet<String> = state.expenses.iter().map(|e| e.id.clone()).chain(state.settlements.iter().map(|s| s.id.clone())).collect();
+    state.activities.retain(|a| {
+        !sample.activities.iter().any(|x| x.id == a.id) && a.expense_id.iter().chain(&a.settlement_id).all(|id| kept.contains(id))
+    });
+    let mut needed: BTreeSet<String> = state.expenses.iter().flat_map(expense_people).collect();
+    needed.extend(state.groups.iter().flat_map(|g| g.member_ids.clone()));
+    needed.extend(state.settlements.iter().flat_map(|s| [s.from_user_id.clone(), s.to_user_id.clone()]));
+    needed.extend(state.recurring_rules.iter().flat_map(|r| r.payers.iter().map(|p| p.user_id.clone()).chain(
+        compute_shares(r.total_minor, &r.split_input, &r.currency).into_iter().flat_map(|c| c.shares).map(|s| s.user_id),
+    )));
+    state.users.retain(|u| u.is_current_user || needed.contains(&u.id) || !sample.users.iter().any(|x| x.id == u.id));
+    if state.settings.default_currency == sample.settings.default_currency {
+        state.settings.default_currency = AppSettings::default().default_currency;
+    }
+    if let (Some(me), Some(example)) = (state.users.iter_mut().find(|u| u.is_current_user), sample.users.iter().find(|u| u.is_current_user)) {
+        me.name = if me.name == example.name { "You".to_string() } else { me.name.clone() };
+        me.email = me.email.take().filter(|e| Some(e) != example.email.as_ref());
+        me.phone = me.phone.take().filter(|p| Some(p) != example.phone.as_ref());
+        me.upi_id = me.upi_id.take().filter(|u| Some(u) != example.upi_id.as_ref());
+    }
+    Ok(())
+}
+
+fn new_shared(group_id: &str, code: String, self_member_id: String) -> SharedGroup {
+    SharedGroup {
+        group_id: group_id.to_string(),
+        code,
+        self_member_id,
+        cursor_ms: 0,
+        joined: BTreeSet::new(),
+        synced: Default::default(),
+        pending: Default::default(),
+        online: false,
+    }
 }
 
 fn set_my_name(state: &mut AppState, name: &str) {
@@ -470,15 +789,7 @@ pub fn start_sharing(state: &mut AppState, req: &ShareGroupRequest) -> Result<Sh
     if !has_real_name(state) {
         return Err(CoreError::InvalidInput("Enter your name, so the others know who you are".to_string()));
     }
-    let shared = SharedGroup {
-        group_id: req.group_id.clone(),
-        code: new_code(),
-        self_member_id: my_shared_id(state),
-        cursor_ms: 0,
-        joined: BTreeSet::new(),
-        synced: Default::default(),
-        pending: Default::default(),
-    };
+    let shared = new_shared(&req.group_id, new_code(), my_shared_id(state));
     state.shared_groups.push(shared.clone());
     Ok(shared)
 }
@@ -564,15 +875,7 @@ pub fn join(state: &mut AppState, req: JoinSharedGroupRequest) -> Result<Group, 
         created_at: ts.clone(),
         updated_at: ts,
     });
-    state.shared_groups.push(SharedGroup {
-        group_id: gid.clone(),
-        code,
-        self_member_id: self_member_id.clone(),
-        cursor_ms: req.cursor_ms,
-        joined: BTreeSet::new(),
-        synced: Default::default(),
-        pending: Default::default(),
-    });
+    state.shared_groups.push(SharedGroup { cursor_ms: req.cursor_ms, ..new_shared(&gid, code, self_member_id.clone()) });
     apply_records(state, &gid, req.records, false)?;
     // Being here undoes an earlier removal. The others do not know yet, so your own record has to be
     // sent even though nothing in it was edited on this phone.
@@ -586,6 +889,7 @@ pub fn join(state: &mut AppState, req: JoinSharedGroupRequest) -> Result<Group, 
         joined.member_ids.push(CURRENT_USER_ID.to_string());
     }
     let joined = joined.clone();
+    add_history(state, Some(&gid));
     state.activities.push(make_activity(
         ActivityType::MemberAdded, CURRENT_USER_ID, Some(gid), None, None,
         format!("You joined \"{}\"", joined.name), None, None,

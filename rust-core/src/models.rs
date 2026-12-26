@@ -841,13 +841,17 @@ pub struct AppState {
     /// Absent in files and backups written before 1.2.0.
     #[serde(default)]
     pub shared_groups: Vec<SharedGroup>,
+    /// The account all of this belongs to. Absent while nobody is signed in.
+    #[serde(default)]
+    pub account_id: Option<String>,
 }
 
-/// A group kept in step with other phones. See `share.rs`.
+/// A group kept in step with other phones, or what is yours alone kept in step with your other devices.
+/// See `share.rs`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SharedGroup {
     pub group_id: String,
-    /// The secret needed to join. Anyone who has it can read and change the group.
+    /// The group's address on the server. Only people who are in the group can use it.
     pub code: String,
     /// Which member the owner of this phone is, by the id everyone in the group uses.
     pub self_member_id: String,
@@ -859,6 +863,9 @@ pub struct SharedGroup {
     pub synced: BTreeMap<String, RecordVersion>,
     /// Edits made here that the server does not have yet.
     pub pending: BTreeMap<String, RecordVersion>,
+    /// The server knows this group, and that you are in it.
+    #[serde(default)]
+    pub online: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -873,8 +880,13 @@ pub struct RecordVersion {
 pub enum SharedRecordKind {
     Group,
     Member,
+    /// The kinds that follow are only in your own account, except for expenses and payments.
+    Person,
     Expense,
     Settlement,
+    Rule,
+    Budget,
+    Profile,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -914,6 +926,7 @@ pub struct SharedGroupInfo {
     pub self_member_id: String,
     pub cursor_ms: i64,
     pub joined_count: usize,
+    pub online: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1319,6 +1332,20 @@ pub struct MarkSharedPushedRequest {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+pub struct UseAccountRequest {
+    pub account_id: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub email: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NewCodeResponse {
+    pub code: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
 pub struct FindShareCodeRequest {
     pub text: String,
 }
@@ -1458,7 +1485,14 @@ pub enum EngineCommand {
     SettleFriend(SettleFriendRequest),
     BuildQr(BuildQrRequest),
     ShareGroup(ShareGroupRequest),
-    StopSharing(SharedGroupRequest),
+    /// Everything from now on belongs to this account.
+    UseAccount(UseAccountRequest),
+    /// Empties the device. What was saved online stays there.
+    SignOut,
+    NewCode,
+    MarkGroupOnline(SharedGroupRequest),
+    /// Takes a group off this device without touching it anywhere else.
+    DropSharedGroup(SharedGroupRequest),
     ListSharedGroups,
     SharedChanges(SharedGroupRequest),
     MarkSharedPushed(MarkSharedPushedRequest),

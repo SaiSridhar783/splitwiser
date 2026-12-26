@@ -178,8 +178,21 @@ impl SplitwiseService {
                 let shared = self.change(|state| share::start_sharing(state, &req))?;
                 to_value(shared_group_info(&shared))
             }
-            EngineCommand::StopSharing(req) => to_value(self.change(|state| {
-                state.shared_groups.retain(|s| s.group_id != req.group_id);
+            EngineCommand::UseAccount(req) => {
+                let changed = self.change(|state| share::use_account(state, &req))?;
+                to_value(ApplySharedResponse { changed })
+            }
+            EngineCommand::SignOut => to_value(self.change(|state| {
+                *state = share::signed_out(state);
+                Ok(ApplySharedResponse { changed: true })
+            })?),
+            EngineCommand::NewCode => to_value(NewCodeResponse { code: share::new_code() }),
+            EngineCommand::MarkGroupOnline(req) => to_value(self.change(|state| {
+                state.shared_groups.iter_mut().filter(|s| s.group_id == req.group_id).for_each(|s| s.online = true);
+                Ok(ApplySharedResponse { changed: false })
+            })?),
+            EngineCommand::DropSharedGroup(req) => to_value(self.change(|state| {
+                share::drop_group(state, &req.group_id);
                 Ok(DeleteAck { deleted: true, id: req.group_id })
             })?),
             EngineCommand::ListSharedGroups => {
@@ -193,10 +206,7 @@ impl SplitwiseService {
                 Ok(ApplySharedResponse { changed: false })
             })?),
             EngineCommand::ApplySharedRecords(req) => to_value(self.change(|state| {
-                let changed = share::apply_records(state, &req.group_id, req.records, true)?;
-                if let Some(shared) = state.shared_groups.iter_mut().find(|s| s.group_id == req.group_id) {
-                    shared.cursor_ms = shared.cursor_ms.max(req.cursor_ms);
-                }
+                let changed = share::receive(state, &req.group_id, req.records, req.cursor_ms)?;
                 Ok(ApplySharedResponse { changed })
             })?),
             EngineCommand::PreviewSharedGroup(req) => to_value(share::preview(&self.state, &req.records)?),
@@ -1435,6 +1445,19 @@ impl SplitwiseService {
         self.ensure_users_in_scope(group_id.as_deref(), involved)?;
 
         let prev = self.state.clone();
+        let is_shared = |id: &Option<String>| {
+            self.state.shared_groups.iter().any(|s| s.group_id == id.as_deref().unwrap_or(share::PERSONAL))
+        };
+        let old_group = self.state.expenses[idx].group_id.clone();
+        if old_group != group_id && (is_shared(&old_group) || is_shared(&group_id)) {
+            // The others in the old group have to see it go, and those in the new one do not know its id.
+            let mut gone = self.state.expenses[idx].clone();
+            gone.is_deleted = true;
+            gone.updated_at = now_rfc3339();
+            gone.deleted_at = Some(gone.updated_at.clone());
+            self.state.expenses.push(gone);
+            self.state.expenses[idx].id = format!("exp_{}", Uuid::new_v4().simple());
+        }
         let target = &mut self.state.expenses[idx];
         target.group_id = group_id;
         target.description = description.to_string();
@@ -2015,8 +2038,14 @@ impl SplitwiseService {
 
             let mut last_gen = rule_snapshot.last_generated_date.clone();
             for date_str in due_dates {
+                // The same bill can come due on two of your devices, and has to be one expense all the same.
+                let id = format!("exp_{}_{date_str}", rule_snapshot.id.trim_start_matches("rec_"));
+                if self.state.expenses.iter().any(|e| e.id == id) {
+                    last_gen = Some(date_str);
+                    continue;
+                }
                 let exp = Expense {
-                    id: format!("exp_{}", Uuid::new_v4().simple()),
+                    id,
                     group_id: rule_snapshot.group_id.clone(),
                     description: rule_snapshot.description.clone(),
                     total_minor: rule_snapshot.total_minor,
@@ -2704,5 +2733,6 @@ fn shared_group_info(shared: &SharedGroup) -> SharedGroupInfo {
         cursor_ms: shared.cursor_ms,
         // You count too, whether or not the server has told us so yet.
         joined_count: shared.joined.iter().filter(|id| **id != shared.self_member_id).count() + 1,
+        online: shared.online,
     }
 }
