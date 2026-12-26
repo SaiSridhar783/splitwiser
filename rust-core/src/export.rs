@@ -441,6 +441,24 @@ pub fn validate_state_integrity(state: &AppState) -> Result<(), CoreError> {
         }
     }
 
+    let mut budget_categories = BTreeSet::new();
+    for budget in &state.budgets {
+        crate::currency::validate_supported_currency(&budget.currency)
+            .map_err(|e| CoreError::Import(format!("budget '{}' currency invalid: {e}", budget.id)))?;
+        if budget.amount_minor <= 0 {
+            return Err(CoreError::Import(format!(
+                "budget '{}' amount_minor must be > 0",
+                budget.id
+            )));
+        }
+        if !budget_categories.insert(budget.category) {
+            return Err(CoreError::Import(format!(
+                "budget '{}' repeats a category",
+                budget.id
+            )));
+        }
+    }
+
     match state.fx_rates.rates.get("USD").copied() {
         Some(rate) if (rate - 1.0).abs() <= f64::EPSILON => {}
         _ => {

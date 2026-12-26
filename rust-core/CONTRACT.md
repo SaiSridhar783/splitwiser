@@ -1,11 +1,11 @@
-# splitwise-core JSON Command & DTO Contract (v1.0.0)
+# splitwise-core JSON Command & DTO Contract (v1.2.0)
 
 Crate: `splitwise-core` (`lib` name: `splitwise_core_engine`, Rust 2021, pure Rust — no C deps).
 
 ## Entrypoints
 
 - `pub fn execute_json(data_dir: &str, request_json: &str) -> String`
-- `pub fn engine_version() -> &'static str` (`"1.0.0"`)
+- `pub fn engine_version() -> &'static str` (`"1.2.0"`)
 - Stateful API: `SplitwiseService::open(data_dir: impl Into<PathBuf>) -> Result<Self, EngineError>`
 
 ## Wire Envelopes
@@ -436,6 +436,58 @@ For friend balances (relative to current user): positive `net_minor` = friend ow
 { "deleted": true, "expense_id": "string", "comment_id": "string" }
 ```
 
+### `Budget` & `BudgetStatus`
+```json
+{ "id": "string", "category": "dining | null", "amount_minor": 12000, "currency": "USD", "created_at": "RFC3339", "updated_at": "RFC3339" }
+```
+`category: null` covers all spending. There is at most one budget per category.
+```json
+{ "budget": Budget, "month": "2026-12", "spent_minor": 7000, "remaining_minor": 5000, "used_bp": 5833 }
+```
+`spent_minor` is **your own share** of that month's expenses, converted to the budget's currency. `remaining_minor` goes negative and `used_bp` passes `10000` once you are over. Lists are sorted with the overall budget first, then by `used_bp` descending.
+
+### `QuickAddDraft`
+```json
+{
+  "description": "Dinner",
+  "amount_minor": "120050 | null",
+  "currency": "INR",
+  "category": "dining",
+  "date": "2026-12-25",
+  "group_id": "string | null",
+  "participant_ids": ["u_self", "u_alex"],
+  "payer_id": "u_self",
+  "unmatched_names": ["Zoe"]
+}
+```
+Nothing is saved: the app shows the draft for checking first. `unmatched_names` lists people who are not friends, whose first name is shared by two friends, or who are not in the named group.
+
+### `CategorySuggestion`
+```json
+{ "category": "dining | null" }
+```
+
+### `QrCodeResponse`
+```json
+{ "size": 33, "modules": "1110..." }
+```
+`modules` holds `size * size` characters row by row, `1` = dark. The quiet zone (4 modules on every side) is left to the renderer.
+
+### Shared groups: `SharedRecord`, `SharedGroupInfo`, `SharedGroupPreview`
+```json
+{ "id": "exp_...", "kind": "group | member | expense | settlement", "version": 1766766000000, "by": "u_...", "body": "{...}" }
+```
+A shared group is a set of these on a server, under its secret 24-letter `code`. `body` is engine JSON that nothing else needs to read. Record ids are `group`, `member:<id>`, or the expense or payment id. The higher `version` wins.
+```json
+{ "group_id": "g_...", "code": "...", "self_member_id": "u_...", "cursor_ms": 0, "joined_count": 2 }
+{ "group_id": "g_...", "name": "Goa", "members": [{ "id": "u_...", "name": "Asha", "avatar_color": "#...", "joined": true }], "already_joined": false, "suggested_member_id": "string | null" }
+```
+Rules the engine keeps:
+- `u_self` never leaves the phone. It is swapped for `self_member_id` on the way out and back on the way in.
+- Emails, phone numbers, receipt photos, recurring rules, budgets and other groups are never included. Names, UPI IDs and avatar colours are.
+- Incoming records are checked like a restored backup. A bad one is skipped, and none can touch data outside its group.
+- Nothing is lost offline: edits stay pending until `mark_shared_pushed`, and keep the version they got when first noticed.
+
 ## Complete Command Table
 
 | `cmd` | `payload` | `data` |
@@ -490,11 +542,33 @@ For friend balances (relative to current user): positive `net_minor` = friend ow
 | `update_settlement` | `{ id, group_id?, from_user_id?, to_user_id?, amount_minor?, currency?, payment_method?, date?, note? }` | `Settlement` |
 | `delete_settlement` | `{ id }` | `DeleteAck` |
 | `list_settlements` | `{ group_id?, friend_id?, include_deleted?: bool }` | `Vec<Settlement>` |
+| `settle_friend` | `{ friend_id, payment_method, date, note? }` | `Vec<Settlement>` |
+| `build_qr` | `{ text }` | `QrCodeResponse` |
+| `share_group` | `{ group_id, your_name? }` | `SharedGroupInfo` (`invalid_input` while the profile has no real name) |
+| `stop_sharing` | `{ group_id }` | `DeleteAck` (the local copy stays) |
+| `list_shared_groups` | *(none)* | `Vec<SharedGroupInfo>` |
+| `shared_changes` | `{ group_id }` | `Vec<SharedRecord>` to send |
+| `mark_shared_pushed` | `{ group_id, records: [{ id, version }] }` | `{ changed: false }` |
+| `apply_shared_records` | `{ group_id, records, cursor_ms }` | `{ changed: bool }` |
+| `preview_shared_group` | `{ records }` | `SharedGroupPreview` (saves nothing) |
+| `join_shared_group` | `{ code, records, member_id?, your_name?, cursor_ms }` | `Group` (`conflict` if it is already on this phone) |
+| `find_share_code` | `{ text }` | `{ code: string \| null }` |
+| `parse_quick_add` | `{ text, today_date }` | `QuickAddDraft` |
+| `suggest_category` | `{ description }` | `CategorySuggestion` |
+| `list_budgets` | `{ month: "YYYY-MM" }` | `Vec<BudgetStatus>` |
+| `set_budget` | `{ category?, amount_minor, currency }` | `Budget` (replaces the category's existing budget) |
+| `delete_budget` | `{ id }` | `DeleteAck` |
 | `list_activity` | `{ group_id?, friend_id?, activity_type?, query?, limit?: usize }` | `Vec<ActivityItem>` |
 | `get_insights` | `{ group_id?, currency?, start_date?, end_date? }` | `InsightsResponse` |
 | `export_csv` | `{ group_id?, include_deleted?: bool }` | `ExportFileResponse` |
 | `export_backup_json` | *(omit)* | `ExportFileResponse` |
 | `import_backup_json` | `{ json_content }` | `BootstrapData` |
+
+Note on `settle_friend`: a friend's balance is the sum of what is open in each group plus the non-group ledger. A single `record_settlement` without a `group_id` would zero that sum but leave the groups still showing a debt, so `settle_friend` records one settlement per group and currency, in one atomic write.
+
+Note on compatibility: older state files and backups have no `budgets` (before 1.1.0) or `shared_groups` (before 1.2.0); both default to empty, and `schema_version` stays `1`. New installs default to INR since 1.2.0.
+
+Note on concurrency: `execute_json` runs one command at a time per process, because each one reads and rewrites the state file.
 
 Note on `Update*` optional string fields that can be cleared: `email`, `phone`, `upi_id`, `receipt_uri`, `group_id`, `end_date` — omitted or `null` leaves unchanged; for `update_expense` and `update_settlement` where `group_id` / `receipt_uri` are full replacements, `update_expense` replaces `group_id` and `receipt_uri` directly (`null` = clear), while `update_profile` / `update_friend` treat `null`/absent as keep existing (empty string `""` clears optional string fields like `email`, `phone`, `upi_id`!). This convention is documented so UI dialogs stay simple.
 

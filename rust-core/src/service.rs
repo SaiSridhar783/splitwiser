@@ -2,6 +2,8 @@ use crate::activity::{
     expense_user_net_impact, filter_activities, make_activity, settlement_user_net_impact,
 };
 use crate::analytics::compute_insights;
+use crate::budgets::budget_statuses;
+use crate::categorize::suggest_category;
 use crate::currency::{
     convert_minor, format_minor_amount, supported_currencies, validate_fx_rate,
     validate_supported_currency,
@@ -13,8 +15,10 @@ use crate::debts::{
 use crate::export::{export_backup_json, export_csv, parse_and_validate_backup};
 use crate::itemized::compute_itemized_breakdown;
 use crate::models::*;
+use crate::quickadd::parse_quick_add;
 use crate::recurrence::collect_due_dates;
 use crate::sample_data::build_sample_state;
+use crate::share;
 use crate::splits::{compute_shares, validate_and_normalize_payers};
 use crate::store::{empty_state, JsonStore};
 use chrono::Datelike;
@@ -22,7 +26,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use uuid::Uuid;
 
-const AVATAR_PALETTE: &[&str] = &[
+pub(crate) const AVATAR_PALETTE: &[&str] = &[
     "#1CC29F", "#FF652F", "#5B6EF5", "#F5A623", "#8E44AD", "#2D9CDB", "#EB5757", "#27AE60",
 ];
 const MAX_RECURRING_BATCH: usize = 366;
@@ -151,6 +155,51 @@ impl SplitwiseService {
             EngineCommand::UpdateSettlement(req) => to_value(self.update_settlement(req)?),
             EngineCommand::DeleteSettlement(req) => to_value(self.delete_settlement(&req.id)?),
             EngineCommand::ListSettlements(req) => to_value(self.list_settlements(&req)),
+            EngineCommand::SettleFriend(req) => to_value(self.settle_friend(req)?),
+            EngineCommand::BuildQr(req) => to_value(build_qr(&req.text)?),
+            EngineCommand::ShareGroup(req) => {
+                let shared = self.change(|state| share::start_sharing(state, &req))?;
+                to_value(shared_group_info(&shared))
+            }
+            EngineCommand::StopSharing(req) => to_value(self.change(|state| {
+                state.shared_groups.retain(|s| s.group_id != req.group_id);
+                Ok(DeleteAck { deleted: true, id: req.group_id })
+            })?),
+            EngineCommand::ListSharedGroups => {
+                to_value(self.state.shared_groups.iter().map(shared_group_info).collect::<Vec<_>>())
+            }
+            EngineCommand::SharedChanges(req) => {
+                to_value(self.change(|state| share::collect_changes(state, &req.group_id))?)
+            }
+            EngineCommand::MarkSharedPushed(req) => to_value(self.change(|state| {
+                share::mark_pushed(state, &req)?;
+                Ok(ApplySharedResponse { changed: false })
+            })?),
+            EngineCommand::ApplySharedRecords(req) => to_value(self.change(|state| {
+                let changed = share::apply_records(state, &req.group_id, req.records, true)?;
+                if let Some(shared) = state.shared_groups.iter_mut().find(|s| s.group_id == req.group_id) {
+                    shared.cursor_ms = shared.cursor_ms.max(req.cursor_ms);
+                }
+                Ok(ApplySharedResponse { changed })
+            })?),
+            EngineCommand::PreviewSharedGroup(req) => to_value(share::preview(&self.state, &req.records)?),
+            EngineCommand::JoinSharedGroup(req) => to_value(self.change(|state| share::join(state, req))?),
+            EngineCommand::FindShareCode(req) => {
+                to_value(FindShareCodeResponse { code: share::find_code(&req.text) })
+            }
+
+            EngineCommand::ParseQuickAdd(req) => to_value(parse_quick_add(
+                &self.state,
+                &req.text,
+                parse_date(&req.today_date)?,
+            )?),
+            EngineCommand::SuggestCategory(req) => to_value(CategorySuggestion {
+                category: suggest_category(&self.state, &req.description),
+            }),
+
+            EngineCommand::ListBudgets(req) => to_value(budget_statuses(&self.state, &req.month)?),
+            EngineCommand::SetBudget(req) => to_value(self.set_budget(req)?),
+            EngineCommand::DeleteBudget(req) => to_value(self.delete_budget(&req.id)?),
 
             EngineCommand::ListActivity(req) => to_value(filter_activities(&self.state, &req)),
             EngineCommand::GetInsights(req) => to_value(compute_insights(&self.state, &req)?),
@@ -170,6 +219,19 @@ impl SplitwiseService {
     // ========================================================================
     // Helpers
     // ========================================================================
+
+    /// Runs `edit` and saves the result, or leaves everything as it was. Skips the disk when nothing changed.
+    fn change<T>(&mut self, edit: impl FnOnce(&mut AppState) -> Result<T, CoreError>) -> Result<T, CoreError> {
+        let prev = self.state.clone();
+        match edit(&mut self.state) {
+            Ok(out) if self.state == prev => Ok(out),
+            Ok(out) => self.persist_or_rollback(prev, out),
+            Err(err) => {
+                self.state = prev;
+                Err(err)
+            }
+        }
+    }
 
     fn persist_or_rollback<T>(&mut self, prev: AppState, out: T) -> Result<T, CoreError> {
         if let Err(err) = self.store.save_atomic(&self.state) {
@@ -962,6 +1024,7 @@ impl SplitwiseService {
             }
         }
         self.state.groups.retain(|g| g.id != group_id);
+        self.state.shared_groups.retain(|s| s.group_id != group_id);
         self.state.activities.push(make_activity(
             ActivityType::GroupDeleted,
             current_id,
@@ -1892,9 +1955,8 @@ impl SplitwiseService {
                     Some(exp.id.clone()),
                     None,
                     format!(
-                        "Recurring \"{}\" posted for {} ({})",
+                        "\"{}\" came due ({})",
                         exp.description,
-                        date_str,
                         format_minor_amount(exp.total_minor, &exp.currency)
                     ),
                     Some(exp.currency.clone()),
@@ -2076,12 +2138,168 @@ impl SplitwiseService {
             format!(
                 "{from_name} paid {to_name} {} ({})",
                 format_minor_amount(settlement.amount_minor, &settlement.currency),
-                settlement.payment_method.as_str()
+                settlement.payment_method.label()
             ),
             Some(settlement.currency.clone()),
             Some(impact),
         ));
         self.persist_or_rollback(prev, settlement)
+    }
+
+    /// Settles everything between you and a friend, recording each payment in the group the
+    /// debt belongs to so that group balances clear too.
+    fn settle_friend(&mut self, req: SettleFriendRequest) -> Result<Vec<Settlement>, CoreError> {
+        let current_id = self.current_user_id()?;
+        self.ensure_user_exists(&req.friend_id)?;
+        if req.friend_id == current_id {
+            return Err(CoreError::InvalidInput("choose a friend to settle with".to_string()));
+        }
+        let date = format_date(parse_date(&req.date)?);
+        let note = req.note.unwrap_or_default().trim().to_string();
+        let friend_name = self.user_name(&req.friend_id);
+        let my_name = self.user_name(&current_id);
+
+        let prev = self.state.clone();
+        let mut recorded = Vec::new();
+        // In a group that simplifies debts, clearing one payment can re-pair the rest, so repeat
+        // until nothing is left between the two. Every pass shrinks the total, so this ends.
+        loop {
+            let edges = match self.debts_with(&current_id, &req.friend_id) {
+                Ok(edges) => edges,
+                Err(err) => {
+                    self.state = prev;
+                    return Err(err);
+                }
+            };
+            if edges.is_empty() {
+                break;
+            }
+            for edge in edges {
+                let ts = now_rfc3339();
+                let settlement = Settlement {
+                    id: format!("st_{}", Uuid::new_v4().simple()),
+                    group_id: edge.group_id,
+                    from_user_id: edge.from_user_id,
+                    to_user_id: edge.to_user_id,
+                    amount_minor: edge.amount_minor,
+                    currency: edge.currency,
+                    payment_method: req.payment_method,
+                    date: date.clone(),
+                    note: note.clone(),
+                    created_at: ts.clone(),
+                    updated_at: ts,
+                    is_deleted: false,
+                    deleted_at: None,
+                };
+                let (from, to) = if settlement.from_user_id == current_id {
+                    (&my_name, &friend_name)
+                } else {
+                    (&friend_name, &my_name)
+                };
+                self.state.activities.push(make_activity(
+                    ActivityType::SettlementAdded,
+                    current_id.clone(),
+                    settlement.group_id.clone(),
+                    None,
+                    Some(settlement.id.clone()),
+                    format!(
+                        "{from} paid {to} {} ({})",
+                        format_minor_amount(settlement.amount_minor, &settlement.currency),
+                        settlement.payment_method.label()
+                    ),
+                    Some(settlement.currency.clone()),
+                    Some(settlement_user_net_impact(&settlement, &current_id)),
+                ));
+                self.state.settlements.push(settlement.clone());
+                recorded.push(settlement);
+            }
+        }
+        if recorded.is_empty() {
+            return Err(CoreError::InvalidInput(format!(
+                "you and {friend_name} are already settled up"
+            )));
+        }
+        self.persist_or_rollback(prev, recorded)
+    }
+
+    /// Open debts between two people, one per currency for each group plus the non-group ledger.
+    fn debts_with(&self, a: &str, b: &str) -> Result<Vec<DebtEdge>, CoreError> {
+        let scopes = std::iter::once(None).chain(self.state.groups.iter().map(Some));
+        let mut found = Vec::new();
+        for group in scopes {
+            let gid = group.map(|g| g.id.as_str());
+            let expenses: Vec<&Expense> = self
+                .state
+                .expenses
+                .iter()
+                .filter(|e| !e.is_deleted && e.group_id.as_deref() == gid)
+                .collect();
+            let settlements: Vec<&Settlement> = self
+                .state
+                .settlements
+                .iter()
+                .filter(|s| !s.is_deleted && s.group_id.as_deref() == gid)
+                .collect();
+            let edges = if group.is_some_and(|g| g.simplify_debts) {
+                compute_simplified_debts_for_scope(&expenses, &settlements, gid)?
+            } else {
+                compute_raw_pairwise_debts(&expenses, &settlements, gid)?
+            };
+            found.extend(edges.into_iter().filter(|e| {
+                (e.from_user_id == a && e.to_user_id == b)
+                    || (e.from_user_id == b && e.to_user_id == a)
+            }));
+        }
+        Ok(found)
+    }
+
+    // ========================================================================
+    // Budgets
+    // ========================================================================
+
+    /// Creates the budget for a category, or replaces the one it already has.
+    fn set_budget(&mut self, req: SetBudgetRequest) -> Result<Budget, CoreError> {
+        if req.amount_minor <= 0 {
+            return Err(CoreError::InvalidInput("budget must be more than 0".to_string()));
+        }
+        let currency = validate_supported_currency(&req.currency)?.code;
+        let ts = now_rfc3339();
+        let prev = self.state.clone();
+        let existing = self.state.budgets.iter().position(|b| b.category == req.category);
+        let budget = match existing {
+            Some(idx) => {
+                let budget = &mut self.state.budgets[idx];
+                budget.amount_minor = req.amount_minor;
+                budget.currency = currency;
+                budget.updated_at = ts;
+                budget.clone()
+            }
+            None => {
+                let budget = Budget {
+                    id: format!("bud_{}", Uuid::new_v4().simple()),
+                    category: req.category,
+                    amount_minor: req.amount_minor,
+                    currency,
+                    created_at: ts.clone(),
+                    updated_at: ts,
+                };
+                self.state.budgets.push(budget.clone());
+                budget
+            }
+        };
+        self.persist_or_rollback(prev, budget)
+    }
+
+    fn delete_budget(&mut self, id: &str) -> Result<DeleteAck, CoreError> {
+        let idx = self
+            .state
+            .budgets
+            .iter()
+            .position(|b| b.id == id)
+            .ok_or_else(|| CoreError::NotFound(format!("budget '{id}' not found")))?;
+        let prev = self.state.clone();
+        self.state.budgets.remove(idx);
+        self.persist_or_rollback(prev, DeleteAck { deleted: true, id: id.to_string() })
     }
 
     fn update_settlement(&mut self, req: UpdateSettlementRequest) -> Result<Settlement, CoreError> {
@@ -2290,6 +2508,22 @@ impl SplitwiseService {
 // Pure Helpers
 // ============================================================================
 
+fn build_qr(text: &str) -> Result<QrCodeResponse, CoreError> {
+    if text.trim().is_empty() {
+        return Err(CoreError::InvalidInput("nothing to encode".to_string()));
+    }
+    let code = qrcode::QrCode::new(text.as_bytes())
+        .map_err(|e| CoreError::InvalidInput(format!("cannot make a QR code: {e}")))?;
+    Ok(QrCodeResponse {
+        size: code.width(),
+        modules: code
+            .to_colors()
+            .into_iter()
+            .map(|c| c.select('1', '0'))
+            .collect(),
+    })
+}
+
 fn to_value<T: serde::Serialize>(val: T) -> Result<serde_json::Value, CoreError> {
     serde_json::to_value(val)
         .map_err(|e| CoreError::Internal(format!("failed to serialize output: {e}")))
@@ -2373,4 +2607,15 @@ fn sort_settlements_desc(list: &mut [Settlement]) {
             .then_with(|| b.created_at.cmp(&a.created_at))
             .then_with(|| b.id.cmp(&a.id))
     });
+}
+
+fn shared_group_info(shared: &SharedGroup) -> SharedGroupInfo {
+    SharedGroupInfo {
+        group_id: shared.group_id.clone(),
+        code: shared.code.clone(),
+        self_member_id: shared.self_member_id.clone(),
+        cursor_ms: shared.cursor_ms,
+        // You count too, whether or not the server has told us so yet.
+        joined_count: shared.joined.iter().filter(|id| **id != shared.self_member_id).count() + 1,
+    }
 }

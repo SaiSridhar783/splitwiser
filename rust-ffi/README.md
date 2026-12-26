@@ -8,7 +8,7 @@ Thin JNI and C-ABI bridge around [`splitwise-core`](../rust-core) that compiles 
 - `Java_com_splitwiseclone_bridge_NativeBridge_executeCommand(dataDir: String, requestJson: String): String`
   - Executes a JSON command against the store at `dataDir` and returns the `EngineResponse` JSON envelope.
 - `Java_com_splitwiseclone_bridge_NativeBridge_getEngineVersion(): String`
-  - Returns the engine semantic version string (e.g. `"1.0.0"`).
+  - Returns the engine semantic version string (e.g. `"1.2.0"`).
 
 ### C ABI (`include/splitwise_core.h`)
 - `char *splitwise_execute_json(const char *data_dir, const char *request_json);`

@@ -1,7 +1,7 @@
 use crate::activity::{expense_user_net_impact, make_activity_at, settlement_user_net_impact};
 use crate::currency::{default_fx_rates, format_minor_amount};
 use crate::models::{
-    ActivityType, AdjustmentSplitItem, AppSettings, AppState, CoreError, ExactSplitItem, Expense,
+    ActivityType, AdjustmentSplitItem, AppSettings, AppState, Budget, CoreError, ExactSplitItem, Expense,
     ExpenseCategory, ExpenseComment, ExpensePayer, Group, GroupType, ItemizedLineItemInput,
     ItemizedReceiptInput, PaymentMethod, PercentSplitItem, RecurrenceFrequency, RecurringRule,
     Settlement, SharesSplitItem, SplitInput, ThemeMode, User, CURRENT_SCHEMA_VERSION,
@@ -603,14 +603,14 @@ pub fn build_sample_state() -> Result<AppState, CoreError> {
             None,
             Some(st.id.clone()),
             format!(
-                "{} paid {} ({})",
+                "{} paid You {} ({})",
                 if st.from_user_id == "u_alex" {
                     "Alex Rivera"
                 } else {
                     "Priya Nair"
                 },
                 format_minor_amount(st.amount_minor, &st.currency),
-                st.payment_method.as_str()
+                st.payment_method.label()
             ),
             Some(st.currency.clone()),
             Some(settlement_user_net_impact(st, CURRENT_USER_ID)),
@@ -705,7 +705,24 @@ pub fn build_sample_state() -> Result<AppState, CoreError> {
             reminder_interval_hours: 24,
         },
         fx_rates: default_fx_rates(),
+        shared_groups: Vec::new(),
+        budgets: vec![
+            make_budget("bud_all", None, 150_000),
+            make_budget("bud_dining", Some(ExpenseCategory::Dining), 12_000),
+            make_budget("bud_groceries", Some(ExpenseCategory::Groceries), 20_000),
+        ],
     })
+}
+
+fn make_budget(id: &str, category: Option<ExpenseCategory>, amount_minor: i64) -> Budget {
+    Budget {
+        id: id.to_string(),
+        category,
+        amount_minor,
+        currency: "USD".to_string(),
+        created_at: "2026-12-01T09:00:00Z".to_string(),
+        updated_at: "2026-12-01T09:00:00Z".to_string(),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

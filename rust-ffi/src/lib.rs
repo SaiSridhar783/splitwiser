@@ -347,7 +347,7 @@ mod tests {
         let ver_ptr = splitwise_get_engine_version();
         let ver = take_c_string(ver_ptr);
         assert_eq!(ver, splitwise_core_engine::engine_version());
-        assert_eq!(ver, "1.0.0");
+        assert_eq!(ver, "1.2.0");
     }
 
     #[test]

@@ -1,10 +1,10 @@
 use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use thiserror::Error;
 
 pub const CURRENT_SCHEMA_VERSION: u32 = 1;
-pub const ENGINE_VERSION: &str = "1.0.0";
+pub const ENGINE_VERSION: &str = "1.2.0";
 pub const CURRENT_USER_ID: &str = "u_self";
 pub const INVITE_LINK_PREFIX: &str = "splitwiseclone://join/";
 
@@ -236,6 +236,19 @@ pub enum PaymentMethod {
 }
 
 impl PaymentMethod {
+    /// How the method reads inside a sentence.
+    pub fn label(&self) -> &'static str {
+        match self {
+            PaymentMethod::Cash => "cash",
+            PaymentMethod::Upi => "UPI",
+            PaymentMethod::Venmo => "Venmo",
+            PaymentMethod::Paypal => "PayPal",
+            PaymentMethod::BankTransfer => "bank transfer",
+            PaymentMethod::Card => "card",
+            PaymentMethod::Other => "other",
+        }
+    }
+
     pub fn as_str(&self) -> &'static str {
         match self {
             PaymentMethod::Cash => "cash",
@@ -323,7 +336,7 @@ pub struct AppSettings {
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
-            default_currency: "USD".to_string(),
+            default_currency: "INR".to_string(),
             theme_mode: ThemeMode::System,
             app_lock_enabled: false,
             reminders_enabled: true,
@@ -529,6 +542,52 @@ pub struct RecurringRule {
     pub created_by: String,
     pub created_at: String,
     pub updated_at: String,
+}
+
+/// Monthly limit on your own share of spending. `category: None` covers everything.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Budget {
+    pub id: String,
+    pub category: Option<ExpenseCategory>,
+    pub amount_minor: i64,
+    pub currency: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BudgetStatus {
+    pub budget: Budget,
+    pub month: String,
+    pub spent_minor: i64,
+    pub remaining_minor: i64,
+    pub used_bp: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuickAddDraft {
+    pub description: String,
+    pub amount_minor: Option<i64>,
+    pub currency: String,
+    pub category: ExpenseCategory,
+    pub date: String,
+    pub group_id: Option<String>,
+    pub participant_ids: Vec<String>,
+    pub payer_id: String,
+    /// Names in the text that are not friends, are ambiguous, or are outside the group.
+    pub unmatched_names: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CategorySuggestion {
+    pub category: Option<ExpenseCategory>,
+}
+
+/// Square QR matrix, row by row, `1` for dark modules. Has no quiet zone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QrCodeResponse {
+    pub size: usize,
+    pub modules: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -752,6 +811,90 @@ pub struct AppState {
     pub activities: Vec<ActivityItem>,
     pub settings: AppSettings,
     pub fx_rates: FxRatesSnapshot,
+    /// Absent in files and backups written before 1.1.0.
+    #[serde(default)]
+    pub budgets: Vec<Budget>,
+    /// Absent in files and backups written before 1.2.0.
+    #[serde(default)]
+    pub shared_groups: Vec<SharedGroup>,
+}
+
+/// A group kept in step with other phones. See `share.rs`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharedGroup {
+    pub group_id: String,
+    /// The secret needed to join. Anyone who has it can read and change the group.
+    pub code: String,
+    /// Which member the owner of this phone is, by the id everyone in the group uses.
+    pub self_member_id: String,
+    /// Server time of the newest change already merged.
+    pub cursor_ms: i64,
+    /// Members whose own phone has joined.
+    pub joined: BTreeSet<String>,
+    /// The version of each record the server and this phone agree on.
+    pub synced: BTreeMap<String, RecordVersion>,
+    /// Edits made here that the server does not have yet.
+    pub pending: BTreeMap<String, RecordVersion>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecordVersion {
+    pub version: i64,
+    pub hash: String,
+}
+
+/// Declared in the order records have to be merged: people before the expenses that mention them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SharedRecordKind {
+    Group,
+    Member,
+    Expense,
+    Settlement,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharedRecord {
+    pub id: String,
+    pub kind: SharedRecordKind,
+    /// Higher wins.
+    pub version: i64,
+    /// Member who made this version.
+    pub by: String,
+    /// The record itself, as JSON. The server does not look inside.
+    pub body: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SharedMember {
+    pub id: String,
+    pub name: String,
+    pub avatar_color: String,
+    pub joined: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SharedGroupPreview {
+    pub group_id: String,
+    pub name: String,
+    pub members: Vec<SharedMember>,
+    pub already_joined: bool,
+    /// The member you already are in another shared group, if they are in this one too.
+    pub suggested_member_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SharedGroupInfo {
+    pub group_id: String,
+    pub code: String,
+    pub self_member_id: String,
+    pub cursor_ms: i64,
+    pub joined_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ApplySharedResponse {
+    pub changed: bool,
 }
 
 // ============================================================================
@@ -1069,6 +1212,103 @@ pub struct UpdateSettlementRequest {
     pub note: Option<String>,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+pub struct SettleFriendRequest {
+    pub friend_id: String,
+    pub payment_method: PaymentMethod,
+    pub date: String,
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ListBudgetsRequest {
+    pub month: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct SetBudgetRequest {
+    #[serde(default)]
+    pub category: Option<ExpenseCategory>,
+    pub amount_minor: i64,
+    pub currency: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct SuggestCategoryRequest {
+    pub description: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ParseQuickAddRequest {
+    pub text: String,
+    pub today_date: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ShareGroupRequest {
+    pub group_id: String,
+    /// Needed once, when the profile still has no name.
+    #[serde(default)]
+    pub your_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct SharedGroupRequest {
+    pub group_id: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct PreviewSharedGroupRequest {
+    pub records: Vec<SharedRecord>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct JoinSharedGroupRequest {
+    pub code: String,
+    pub records: Vec<SharedRecord>,
+    /// The member you are; leave out to join as someone new.
+    #[serde(default)]
+    pub member_id: Option<String>,
+    #[serde(default)]
+    pub your_name: Option<String>,
+    pub cursor_ms: i64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ApplySharedRecordsRequest {
+    pub group_id: String,
+    pub records: Vec<SharedRecord>,
+    pub cursor_ms: i64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct PushedRecord {
+    pub id: String,
+    pub version: i64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct MarkSharedPushedRequest {
+    pub group_id: String,
+    pub records: Vec<PushedRecord>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct FindShareCodeRequest {
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FindShareCodeResponse {
+    pub code: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct BuildQrRequest {
+    pub text: String,
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct ListSettlementsRequest {
     #[serde(default)]
@@ -1182,6 +1422,24 @@ pub enum EngineCommand {
     UpdateSettlement(UpdateSettlementRequest),
     DeleteSettlement(IdRequest),
     ListSettlements(ListSettlementsRequest),
+    SettleFriend(SettleFriendRequest),
+    BuildQr(BuildQrRequest),
+    ShareGroup(ShareGroupRequest),
+    StopSharing(SharedGroupRequest),
+    ListSharedGroups,
+    SharedChanges(SharedGroupRequest),
+    MarkSharedPushed(MarkSharedPushedRequest),
+    ApplySharedRecords(ApplySharedRecordsRequest),
+    PreviewSharedGroup(PreviewSharedGroupRequest),
+    JoinSharedGroup(JoinSharedGroupRequest),
+    FindShareCode(FindShareCodeRequest),
+
+    ParseQuickAdd(ParseQuickAddRequest),
+    SuggestCategory(SuggestCategoryRequest),
+
+    ListBudgets(ListBudgetsRequest),
+    SetBudget(SetBudgetRequest),
+    DeleteBudget(IdRequest),
 
     ListActivity(ListActivityRequest),
     GetInsights(InsightsRequest),

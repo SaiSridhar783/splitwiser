@@ -106,18 +106,30 @@ pub fn currency_symbol(code: &str) -> String {
         .unwrap_or_else(|| format!("{} ", code.trim().to_ascii_uppercase()))
 }
 
+fn group_thousands(value: i128) -> String {
+    let digits = value.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
 pub fn format_minor_amount(amount_minor: i64, currency: &str) -> String {
     let units = currency_minor_units(currency);
     let symbol = currency_symbol(currency);
     let sign = if amount_minor < 0 { "-" } else { "" };
     let abs = (amount_minor as i128).abs();
     if units == 0 {
-        format!("{sign}{symbol}{abs}")
+        format!("{sign}{symbol}{}", group_thousands(abs))
     } else {
         let factor = 10_i128.pow(units as u32);
         let major = abs / factor;
         let minor = abs % factor;
-        format!("{sign}{symbol}{major}.{minor:0width$}", width = units as usize)
+        format!("{sign}{symbol}{}.{minor:0width$}", group_thousands(major), width = units as usize)
     }
 }
 

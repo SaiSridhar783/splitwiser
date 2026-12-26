@@ -146,5 +146,7 @@ pub fn empty_state() -> AppState {
         activities: Vec::new(),
         settings: AppSettings::default(),
         fx_rates: default_fx_rates(),
+        budgets: Vec::new(),
+        shared_groups: Vec::new(),
     }
 }

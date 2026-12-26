@@ -1,13 +1,17 @@
 pub mod activity;
 pub mod analytics;
+pub mod budgets;
+pub mod categorize;
 pub mod currency;
 pub mod debts;
 pub mod export;
 pub mod itemized;
 pub mod models;
+pub mod quickadd;
 pub mod recurrence;
 pub mod sample_data;
 pub mod service;
+pub mod share;
 pub mod splits;
 pub mod store;
 
@@ -15,6 +19,10 @@ pub use models::{
     CoreError, EngineCommand, EngineError, EngineResponse, ENGINE_VERSION,
 };
 pub use service::SplitwiseService;
+
+use std::sync::{Mutex, PoisonError};
+
+static COMMANDS: Mutex<()> = Mutex::new(());
 
 /// Returns the semantic version of the pure-Rust Splitwise domain engine.
 pub fn engine_version() -> &'static str {
@@ -55,6 +63,9 @@ fn execute_json_inner(data_dir: &str, request_json: &str) -> EngineResponse {
         });
     }
 
+    // Each command reads the file, changes it and writes it back. Background sync and the screen can
+    // ask at the same moment, so they take turns; otherwise the later write would undo the earlier.
+    let _turn = COMMANDS.lock().unwrap_or_else(PoisonError::into_inner);
     let mut service = match SplitwiseService::open(data_dir) {
         Ok(svc) => svc,
         Err(err) => return EngineResponse::err(&err),
