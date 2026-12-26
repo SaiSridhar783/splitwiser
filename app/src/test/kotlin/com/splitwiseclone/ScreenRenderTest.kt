@@ -333,7 +333,12 @@ class ScreenRenderTest {
         container = container.copyWith(GroupSync(engine, account))
         runBlocking { engine.updateProfile(UpdateProfileRequest(name = "Maya")).getOrThrow() }
         launch(sampleData = false, invitation = inviteMessage("Goa Beach Trip", code).substringAfter('\n'))
+        // The connection is not back yet when the link opens the app.
+        account.online.value = false
         account.signIn()
+        letTypingSettle()
+        account.online.value = true
+        tapText("Try again")
         letTypingSettle()
         // Her name is in the group, so all that is left is one button.
         tapText("Join group")

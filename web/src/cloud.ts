@@ -4,8 +4,8 @@ import {
   type User as FirebaseUser,
 } from "firebase/auth";
 import {
-  collection, deleteDoc, doc, type DocumentSnapshot, getDocsFromServer, initializeFirestore, memoryLocalCache, onSnapshot, orderBy,
-  query, runTransaction, serverTimestamp, setDoc, Timestamp, where,
+  collection, deleteDoc, doc, type DocumentSnapshot, FirestoreError, getDocsFromServer, initializeFirestore, memoryLocalCache,
+  onSnapshot, orderBy, type Query, query, runTransaction, serverTimestamp, setDoc, Timestamp, where,
 } from "firebase/firestore";
 import { account, type Account, type Batch, type Cloud, connect, firebase, welcomeBack } from "./sync.ts";
 import type { SharedRecord } from "./types.ts";
@@ -24,6 +24,9 @@ const db = initializeFirestore(app, { localCache: memoryLocalCache() });
 const PARALLEL_WRITES = 10;
 const OVERLAP_MS = 60_000;
 const TIMEOUT_MS = 30_000;
+const RECONNECT_TRIES = 12;
+const RECONNECT_MS = 1_000;
+const NO_CONNECTION = "No connection. Check your internet and try again.";
 
 const toAccount = (user: FirebaseUser): Account => ({ id: user.uid, name: user.displayName, email: user.email });
 
@@ -78,7 +81,7 @@ const cloudOf = (uid: string): Cloud => {
       }
       return stored;
     },
-    fetch: async (code) => toBatch((await online(getDocsFromServer(records(code)))).docs, 0),
+    fetch: async (code) => toBatch(await online(fromServer(records(code))), 0),
     listen: (code, cursor, onBatch, onLost) => {
       // Two phones can write in the same instant and be seen in either order, so look back a little.
       // Seeing a record twice does no harm.
@@ -92,9 +95,26 @@ const cloudOf = (uid: string): Cloud => {
     remember: (code, member) => online(setDoc(doc(mine, code), { member })),
     forget: (code) => online(deleteDoc(doc(mine, code))),
     remembered: async () =>
-      (await online(getDocsFromServer(mine))).docs.map((entry) => ({ code: entry.id, member: String(entry.get("member")) })),
+      (await online(fromServer(mine))).map((entry) => ({ code: entry.id, member: String(entry.get("member")) })),
   };
 };
+
+/**
+ * Phones cut the connection of a page in the background. Until Firestore has reconnected it turns every
+ * request down at once, so keep asking for a moment.
+ */
+async function fromServer(source: Query): Promise<DocumentSnapshot[]> {
+  for (let tries = 1; ; tries++) {
+    try {
+      return (await getDocsFromServer(source)).docs;
+    } catch (error) {
+      if (codeOf(error) !== "unavailable" || tries === RECONNECT_TRIES) throw error;
+    }
+    await new Promise((resolve) => setTimeout(resolve, RECONNECT_MS));
+  }
+}
+
+const codeOf = (error: unknown) => (error as { code?: string }).code;
 
 function put(code: string, record: SharedRecord): Promise<boolean> {
   return runTransaction(db, async (transaction) => {
@@ -117,12 +137,14 @@ const toBatch = (documents: DocumentSnapshot[], cursor: number): Batch => ({
 async function online<T>(work: Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error("No connection. Check your internet and try again.")), TIMEOUT_MS);
+    timer = setTimeout(() => reject(new Error(NO_CONNECTION)), TIMEOUT_MS);
   });
   try {
     return await Promise.race([work, late]);
   } catch (error) {
-    if ((error as { code?: string }).code === "unavailable") throw new Error("No connection. Check your internet and try again.");
+    if (codeOf(error) === "unavailable") throw new Error(NO_CONNECTION);
+    // Its own messages are written for programmers.
+    if (error instanceof FirestoreError) throw new Error("That did not work. Try again in a moment.");
     throw error;
   } finally {
     clearTimeout(timer);

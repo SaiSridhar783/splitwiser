@@ -19,6 +19,7 @@ import com.google.firebase.firestore.CollectionReference
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.firestoreSettings
@@ -34,6 +35,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -106,7 +108,7 @@ class FirestoreGroupCloud private constructor(private val app: FirebaseApp) : Gr
     }
 
     override suspend fun remembered(): Result<List<RememberedGroup>> = online {
-        myGroups().get(Source.SERVER).await().documents.mapNotNull { document ->
+        fromServer(myGroups()).mapNotNull { document ->
             document.getString("member")?.let { RememberedGroup(document.id, it) }
         }
     }
@@ -139,7 +141,23 @@ class FirestoreGroupCloud private constructor(private val app: FirebaseApp) : Gr
         }.await()
 
     override suspend fun fetch(code: String): Result<CloudBatch> = online {
-        records(code).get(Source.SERVER).await().documents.toBatch(cursorMs = 0L)
+        fromServer(records(code)).toBatch(cursorMs = 0L)
+    }
+
+    /**
+     * Phones cut the connection of an app in the background. Until Firestore has reconnected it turns
+     * every request down at once, so keep asking for a moment.
+     */
+    private suspend fun fromServer(query: Query): List<DocumentSnapshot> {
+        repeat(RECONNECT_TRIES) {
+            try {
+                return query.get(Source.SERVER).await().documents
+            } catch (e: FirebaseFirestoreException) {
+                if (e.code != FirebaseFirestoreException.Code.UNAVAILABLE) throw e
+            }
+            delay(RECONNECT_MS)
+        }
+        throw IOException(NO_CONNECTION)
     }
 
     override fun changes(code: String, cursorMs: Long): Flow<CloudBatch> = flow {
@@ -169,9 +187,13 @@ class FirestoreGroupCloud private constructor(private val app: FirebaseApp) : Gr
     private suspend fun <T> online(block: suspend () -> T): Result<T> = try {
         Result.success(withTimeout(TIMEOUT_MS) { block() })
     } catch (e: TimeoutCancellationException) {
-        Result.failure(IOException("No connection. Check your internet and try again.", e))
+        Result.failure(IOException(NO_CONNECTION, e))
     } catch (e: CancellationException) {
         throw e
+    } catch (e: FirebaseFirestoreException) {
+        // Its own messages are written for programmers.
+        val isOffline = e.code == FirebaseFirestoreException.Code.UNAVAILABLE
+        Result.failure(IOException(if (isOffline) NO_CONNECTION else "That did not work. Try again in a moment.", e))
     } catch (e: Exception) {
         Result.failure(e)
     }
@@ -180,6 +202,9 @@ class FirestoreGroupCloud private constructor(private val app: FirebaseApp) : Gr
         private const val PARALLEL_WRITES = 10
         private const val OVERLAP_MS = 60_000L
         private const val TIMEOUT_MS = 30_000L
+        private const val RECONNECT_TRIES = 12
+        private const val RECONNECT_MS = 1_000L
+        private const val NO_CONNECTION = "No connection. Check your internet and try again."
 
         /** Null when the app was built without `app/google-services.json`; sharing is then not offered. */
         fun create(context: Context): FirestoreGroupCloud? {

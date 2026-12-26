@@ -33,6 +33,7 @@ function Finder({ start }: { start: string }) {
   const [member, setMember] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [searching, setSearching] = useState(false);
+  const [tries, setTries] = useState(0);
   const { error, attempt, dismiss, fail } = useAttempt();
 
   // Looks the group up as soon as there is a code in the text; no button to press.
@@ -54,7 +55,7 @@ function Finder({ start }: { start: string }) {
     return () => {
       current = false;
     };
-  }, [code]);
+  }, [code, tries]);
 
   const preview = found?.preview;
   const askName = member === SOMEONE_NEW && needsName(me);
@@ -69,6 +70,7 @@ function Finder({ start }: { start: string }) {
       <TextArea label="Paste the invitation or its code" value={text} onInput={setText} onPage />
       <div style="height:12px" />
       <ErrorBanner message={error} />
+      {error && !found && <Button secondary onClick={() => setTries(tries + 1)}>Try again</Button>}
       {!text.trim() && (
         <p class="page-note">Ask someone in the group to open it, tap "Invite others" and send you the message.</p>
       )}

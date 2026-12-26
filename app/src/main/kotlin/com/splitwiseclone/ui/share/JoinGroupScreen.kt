@@ -43,6 +43,7 @@ import com.splitwiseclone.ui.components.ListCard
 import com.splitwiseclone.ui.components.ListRow
 import com.splitwiseclone.ui.components.PrimaryButton
 import com.splitwiseclone.ui.components.RowDivider
+import com.splitwiseclone.ui.components.SecondaryButton
 import com.splitwiseclone.ui.components.SectionHeader
 import com.splitwiseclone.ui.groups.peopleCount
 import kotlinx.coroutines.Job
@@ -198,6 +199,15 @@ fun JoinGroupScreen(
                 }
                 state.errorMessage?.let { item(key = "error") { ErrorBanner(it, Modifier.padding(top = 12.dp)) } }
                 if (preview == null) {
+                    if (state.errorMessage != null) {
+                        item(key = "again") {
+                            SecondaryButton(
+                                text = "Try again",
+                                onClick = { vm.updateText(state.text) },
+                                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                            )
+                        }
+                    }
                     if (state.text.isBlank()) {
                         item(key = "hint") {
                             Text(

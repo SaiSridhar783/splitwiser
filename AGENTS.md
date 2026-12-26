@@ -43,6 +43,9 @@ own phones. iPhones use the website, added to the Home Screen.
 
 - Engine errors are shown to people as they are, so they are written for them: "₹50.00 left to split",
   never field names or minor units.
+- Firestore turns requests down at once until it has reconnected, for example when a link brings the app back
+  from the background. Read through `fromServer` (both apps), which keeps asking, and never show Firestore's
+  own messages.
 - The website and the Android app show the same things in the same words. Change both, or say why not.
 - In the browser another tab can change the data. `run()` in `web/src/engine.ts` checks for that before
   every command; never keep engine results around outside `useQuery`.
