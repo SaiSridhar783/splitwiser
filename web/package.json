@@ -6,6 +6,7 @@
     "engine": "bun scripts/engine.ts",
     "build": "bun scripts/build.ts",
     "dev": "bun scripts/build.ts --serve",
+    "deploy": "bun scripts/deploy.ts",
     "check": "tsc --noEmit",
     "test": "bun test"
   },

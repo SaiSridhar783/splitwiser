@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.splitwiseclone.debug",
+      "sha256_cert_fingerprints": [
+        "67:8F:14:1F:05:BC:79:5D:38:AA:52:60:64:A0:02:E6:F7:69:7E:10:1A:BE:E2:E6:13:22:C8:3D:97:FC:DA:52"
+      ]
+    }
+  }
+]

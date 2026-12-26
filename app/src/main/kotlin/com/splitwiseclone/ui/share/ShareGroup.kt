@@ -36,6 +36,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.splitwiseclone.AppContainer
+import com.splitwiseclone.BuildConfig
 import com.splitwiseclone.bridge.Group
 import com.splitwiseclone.bridge.User
 import com.splitwiseclone.cloud.GroupSync
@@ -77,14 +78,13 @@ fun rememberSignIn(sync: GroupSync, onResult: (restored: Int?, error: String?) -
 
 internal fun formatCode(code: String): String = code.chunked(6).joinToString("-")
 
-internal fun inviteMessage(groupName: String, code: String): String = """
-    Join "$groupName" on Splitwiser so we can all add expenses.
-
-    1. Install Splitwiser. I can send you the app.
-    2. Open Groups, tap "Join with a code" and paste this whole message.
-
-    Code: ${formatCode(code)}
-""".trimIndent()
+/**
+ * The link opens the group's join page: here if the app is installed, otherwise on the website. The code
+ * comes after a #, which browsers keep to themselves, so it stays out of server logs and link previews.
+ */
+internal fun inviteMessage(groupName: String, code: String): String =
+    "Join \"$groupName\" on Splitwiser so we can all add expenses:\n" +
+        "https://${BuildConfig.FIREBASE_PROJECT}.firebaseapp.com/join#${formatCode(code)}"
 
 /** Says whether a group is online, and opens the way to get others into it. */
 @Composable
@@ -249,7 +249,7 @@ private fun InviteDialog(
                     style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Monospace),
                     color = MaterialTheme.colorScheme.onSurface,
                 )
-                Text("Anyone with this code can see and change the group, so only send it to people in it.")
+                Text("Anyone with this link or code can see and change the group, so only send it to people in it.")
                 PrimaryButton(
                     text = "Send invitation",
                     icon = Icons.AutoMirrored.Filled.Send,

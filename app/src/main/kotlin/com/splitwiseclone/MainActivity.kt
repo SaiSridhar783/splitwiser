@@ -1,5 +1,6 @@
 package com.splitwiseclone
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -38,6 +39,13 @@ import com.splitwiseclone.ui.theme.ThemeMode
 
 class MainActivity : AppCompatActivity() {
 
+    private var invitation by mutableStateOf<String?>(null)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        invitation = intent.dataString
+    }
+
     override fun onStop() {
         super.onStop()
         // An edit made just before leaving may not have been sent yet.
@@ -50,6 +58,8 @@ class MainActivity : AppCompatActivity() {
         enableEdgeToEdge()
 
         val container = (application as SplitwiseApp).container
+        // After a rotation the link has been opened already.
+        if (savedInstanceState == null) invitation = intent.dataString
 
         setContent {
             val themeMode by container.appLockManager.themeMode
@@ -121,7 +131,11 @@ class MainActivity : AppCompatActivity() {
                             errorMessage = lockError,
                             onUnlockClick = triggerAuth,
                         )
-                        else -> SplitwiseNavHost(container = container)
+                        else -> SplitwiseNavHost(
+                            container = container,
+                            invitation = invitation,
+                            onInvitationOpened = { invitation = null },
+                        )
                     }
                 }
             }

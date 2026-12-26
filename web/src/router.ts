@@ -16,7 +16,10 @@ const scrolled = new Map<number, number>();
 
 export function startRouter() {
   history.scrollRestoration = "manual";
-  history.replaceState({ depth }, "");
+  // An invitation link, /join#CODE, has to be a real address for the Android app to open it.
+  const invited = location.pathname === "/join" && !location.hash.startsWith("#/");
+  history.replaceState({ depth }, "", invited ? `/#/join/${location.hash.slice(1)}` : undefined);
+  route.value = read();
   let left = 0;
   addEventListener("scroll", () => (left = scrollY), { passive: true });
   addEventListener("popstate", () => {

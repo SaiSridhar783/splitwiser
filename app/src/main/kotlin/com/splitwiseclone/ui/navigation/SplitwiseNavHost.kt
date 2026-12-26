@@ -97,7 +97,7 @@ sealed interface SplitwiseRoute {
     data object Recurring : SplitwiseRoute
 
     @Serializable
-    data object JoinGroup : SplitwiseRoute
+    data class JoinGroup(val invitation: String? = null) : SplitwiseRoute
 
     @Serializable
     data class GroupDetail(val groupId: String) : SplitwiseRoute
@@ -168,6 +168,9 @@ private fun NavHostController.openTab(route: SplitwiseRoute) {
 fun SplitwiseNavHost(
     container: AppContainer,
     modifier: Modifier = Modifier,
+    /** An invitation link that opened the app. */
+    invitation: String? = null,
+    onInvitationOpened: () -> Unit = {},
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -183,6 +186,13 @@ fun SplitwiseNavHost(
     val lifecycleOwner = LocalLifecycleOwner.current
     LaunchedEffect(container, lifecycleOwner) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) { container.sync.run() }
+    }
+
+    LaunchedEffect(invitation) {
+        if (invitation != null) {
+            navController.navigate(SplitwiseRoute.JoinGroup(invitation))
+            onInvitationOpened()
+        }
     }
 
     val currentTab = tabs.firstOrNull { destination?.hasRoute(it.route::class) == true }
@@ -289,7 +299,7 @@ private fun AppRoutes(
                 onOpenFriend = openFriend,
                 onOpenFriends = { navController.openTab(SplitwiseRoute.Friends) },
                 onOpenGroups = { navController.openTab(SplitwiseRoute.Groups) },
-                onJoinGroup = { navController.navigate(SplitwiseRoute.JoinGroup) },
+                onJoinGroup = { navController.navigate(SplitwiseRoute.JoinGroup()) },
                 onOpenExpense = openExpense,
                 onOpenActivity = { navController.openTab(SplitwiseRoute.Activity) },
                 onOpenBudgets = { navController.navigate(SplitwiseRoute.Budgets) },
@@ -305,15 +315,16 @@ private fun AppRoutes(
                 container = container,
                 refreshVersion = refreshVersion,
                 onOpenGroup = openGroup,
-                onJoinGroup = { navController.navigate(SplitwiseRoute.JoinGroup) },
+                onJoinGroup = { navController.navigate(SplitwiseRoute.JoinGroup()) },
                 onOpenSearch = openSearch,
                 onDataChanged = notifyDataChanged,
             )
         }
 
-        composable<SplitwiseRoute.JoinGroup> {
+        composable<SplitwiseRoute.JoinGroup> { entry ->
             JoinGroupScreen(
                 container = container,
+                invitation = entry.toRoute<SplitwiseRoute.JoinGroup>().invitation,
                 onNavigateBack = back,
                 onOpenGroup = { groupId ->
                     navController.navigate(SplitwiseRoute.GroupDetail(groupId)) {

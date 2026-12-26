@@ -38,7 +38,7 @@ async function build() {
   );
   await Bun.write(join(dist, "index.html"), html);
 
-  const files = ["/", ...(await readdir(dist)).filter((name) => name !== "index.html").map((name) => `/${name}`)].sort();
+  const files = ["/", ...(await readdir(dist)).filter((name) => name !== "index.html" && !name.startsWith(".")).map((name) => `/${name}`)].sort();
   const version = Bun.hash(html + files.join()).toString(36);
   const worker = (await Bun.file(join(web, "src/sw.js")).text())
     .replace("const FILES = [];", `const FILES = ${JSON.stringify(files)};`)
@@ -55,7 +55,7 @@ if (process.argv.includes("--serve")) {
     port: 4173,
     async fetch(request) {
       const { pathname } = new URL(request.url);
-      const file = Bun.file(join(dist, pathname === "/" ? "index.html" : pathname));
+      const file = Bun.file(join(dist, ["/", "/join"].includes(pathname) ? "index.html" : pathname));
       return (await file.exists()) ? new Response(file, { headers: { "Cache-Control": "no-store" } }) : new Response("Not found", { status: 404 });
     },
   });

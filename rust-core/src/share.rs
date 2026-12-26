@@ -497,11 +497,26 @@ pub fn preview(state: &AppState, records: &[SharedRecord]) -> Result<SharedGroup
     let known = state.shared_groups.iter().map(|s| &s.self_member_id);
     Ok(SharedGroupPreview {
         already_joined: state.shared_groups.iter().any(|s| s.group_id == group.id),
-        suggested_member_id: known.clone().find(|id| members.iter().any(|m| m.id == **id)).cloned(),
+        suggested_member_id: known.clone().find(|id| members.iter().any(|m| m.id == **id)).cloned()
+            .or_else(|| member_named_like_me(state, &members)),
         group_id: group.id,
         name: group.name,
         members,
     })
+}
+
+/// The one person who has not joined yet and shares your name, or your first name if that is all they wrote.
+fn member_named_like_me(state: &AppState, members: &[SharedMember]) -> Option<String> {
+    if !has_real_name(state) {
+        return None;
+    }
+    let me = state.users.iter().find(|u| u.is_current_user)?.name.trim().to_lowercase();
+    let first = |name: &str| name.split_whitespace().next().unwrap_or_default().to_string();
+    let named = |same: &dyn Fn(&str) -> bool| {
+        let mut found = members.iter().filter(|m| !m.joined && same(&m.name.trim().to_lowercase()));
+        found.next().filter(|_| found.next().is_none()).map(|m| m.id.clone())
+    };
+    named(&|name| name == me).or_else(|| named(&|name| first(name) == first(&me)))
 }
 
 pub fn join(state: &mut AppState, req: JoinSharedGroupRequest) -> Result<Group, CoreError> {

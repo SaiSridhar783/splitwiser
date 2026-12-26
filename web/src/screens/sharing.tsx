@@ -1,23 +1,12 @@
 import { useEffect, useState } from "preact/hooks";
 import { useQuery } from "../engine.ts";
 import type { IconName } from "../icons.tsx";
+import { formatCode, inviteMessage } from "../invite.ts";
 import { copy, shareText } from "../share-out.ts";
 import { signIn } from "../sign-in.ts";
 import { account, needsName, sharedGroups, shareGroup, sharingAvailable, stopSharing, syncStatus } from "../sync.ts";
 import type { Group, User } from "../types.ts";
 import { Button, Card, Chevron, Dialog, ErrorBanner, Field, Row, Tile, useAttempt } from "../ui.tsx";
-
-export const formatCode = (code: string) => code.match(/.{1,6}/g)!.join("-");
-
-/** Works for people with the Android app as well: it finds the code anywhere in the message. */
-export const inviteMessage = (group: string, code: string, site = location.origin) =>
-  [
-    `Join "${group}" on Splitwiser so we can all add expenses.`,
-    "",
-    `Open this on any phone or computer: ${site}/#/join/${formatCode(code)}`,
-    "",
-    'Have the Android app? Open Groups, tap "Join with a code" and paste this whole message.',
-  ].join("\n");
 
 /** Remembers which group was being shared while Google has the page. */
 const RESUME = "splitwiser.sharing";
@@ -92,13 +81,13 @@ function StartSharing({ group, onClose }: { group: Group; onClose: () => void })
 
 function InviteDialog({ group, code, onClose }: { group: Group; code: string; onClose: () => void }) {
   const [copied, setCopied] = useState(false);
-  const message = inviteMessage(group.name, code);
+  const message = inviteMessage(group.name, code, location.origin);
   return (
     <Dialog title={`Invite to "${group.name}"`} onClose={onClose} buttons={
       <button type="button" class="text-button" onClick={onClose}>Done</button>
     }>
       <div class="code">{formatCode(code)}</div>
-      <p>Anyone with this code can see and change the group, so only send it to people in it.</p>
+      <p>Anyone with this link or code can see and change the group, so only send it to people in it.</p>
       <Button icon="send" onClick={() => shareText(message)}>Send invitation</Button>
       <Button secondary icon="content_copy" onClick={() => copy(message).then(() => setCopied(true))}>
         {copied ? "Copied" : "Copy invitation"}

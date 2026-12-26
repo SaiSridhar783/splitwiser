@@ -394,3 +394,24 @@ fn the_engine_works_without_files_and_opens_the_same_state() {
     assert!(execute_in(&mut again, &json!({ "cmd": "list_friends" }).to_string()).contains("Sana"));
     assert!(SplitwiseService::in_memory(Some("not json")).is_err());
 }
+
+#[test]
+fn a_link_already_knows_who_is_opening_it_when_the_name_is_clear() {
+    let asha = Phone::named("Asha");
+    let (rahul, priya_a, priya_b) = (asha.friend("Rahul"), asha.friend("Priya Nair"), asha.friend("Priya Rao"));
+    let group = asha.group("Goa", &["u_self", &rahul, &priya_a, &priya_b]);
+    asha.ok("share_group", json!({ "group_id": group }));
+    let server = Server::default();
+    server.push(&asha, &group);
+    let suggested = |name: &str| {
+        let preview = Phone::named(name).ok("preview_shared_group", json!({ "records": server.all().0 }));
+        preview["suggested_member_id"].as_str().map(str::to_string)
+    };
+    assert_eq!(suggested("rahul"), Some(rahul.clone()), "the name as written in the group");
+    assert_eq!(suggested("Rahul Verma"), Some(rahul), "the full name Google knows");
+    assert_eq!(suggested("Priya Rao"), Some(priya_b), "two share a first name, but the full name settles it");
+    assert_eq!(suggested("Priya"), None, "it could be either");
+    assert_eq!(suggested("Zoe"), None);
+    assert_eq!(suggested("You"), None, "nobody has said who they are");
+    assert_eq!(suggested("Asha"), None, "she joined already, by sharing the group");
+}

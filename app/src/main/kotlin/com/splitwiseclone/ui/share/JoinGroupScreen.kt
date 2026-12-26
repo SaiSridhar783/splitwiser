@@ -130,6 +130,7 @@ class JoinGroupViewModel(private val sync: GroupSync, private val engine: Splitw
 @Composable
 fun JoinGroupScreen(
     container: AppContainer,
+    invitation: String? = null,
     onNavigateBack: () -> Unit,
     onOpenGroup: (String) -> Unit,
     onDataChanged: () -> Unit,
@@ -149,6 +150,10 @@ fun JoinGroupScreen(
         }
     }
     val preview = state.found?.preview
+    // Looking a group up needs an account, so a link waits for that.
+    LaunchedEffect(user != null) {
+        if (user != null && invitation != null && state.text.isEmpty()) vm.updateText(invitation)
+    }
 
     Scaffold(
         modifier = modifier.imePadding(),
