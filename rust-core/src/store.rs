@@ -48,19 +48,7 @@ impl JsonStore {
         let content = fs::read_to_string(&path).map_err(|e| {
             CoreError::Storage(format!("failed to read state '{}': {e}", path.display()))
         })?;
-        let state: AppState = serde_json::from_str(&content).map_err(|e| {
-            CoreError::Storage(format!(
-                "corrupt state JSON at '{}': {e}",
-                path.display()
-            ))
-        })?;
-        if state.schema_version != CURRENT_SCHEMA_VERSION {
-            return Err(CoreError::Storage(format!(
-                "unsupported state schema_version {} (expected {CURRENT_SCHEMA_VERSION})",
-                state.schema_version
-            )));
-        }
-        Ok(state)
+        parse_state(&content, &path.display().to_string())
     }
 
     pub fn save_atomic(&self, state: &AppState) -> Result<(), CoreError> {
@@ -123,6 +111,18 @@ impl JsonStore {
 
         Ok(())
     }
+}
+
+pub fn parse_state(content: &str, source: &str) -> Result<AppState, CoreError> {
+    let state: AppState = serde_json::from_str(content)
+        .map_err(|e| CoreError::Storage(format!("corrupt state JSON at '{source}': {e}")))?;
+    if state.schema_version != CURRENT_SCHEMA_VERSION {
+        return Err(CoreError::Storage(format!(
+            "unsupported state schema_version {} (expected {CURRENT_SCHEMA_VERSION})",
+            state.schema_version
+        )));
+    }
+    Ok(state)
 }
 
 pub fn empty_state() -> AppState {

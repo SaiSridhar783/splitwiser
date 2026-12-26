@@ -1,0 +1,15 @@
+[package]
+name = "splitwise-wasm"
+version = "1.0.0"
+edition = "2021"
+description = "splitwise-core for the browser"
+
+[lib]
+name = "splitwise_wasm"
+crate-type = ["cdylib"]
+
+[dependencies]
+splitwise_core_engine = { package = "splitwise-core", path = "../rust-core" }
+wasm-bindgen = "0.2"
+# Random ids come from the browser's own crypto.
+uuid = { version = "1.10", features = ["v4", "js"] }

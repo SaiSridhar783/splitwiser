@@ -375,3 +375,22 @@ fn commands_at_the_same_moment_do_not_lose_each_other() {
     });
     assert_eq!(phone.ok("list_friends", json!({})).as_array().expect("friends").len(), 40);
 }
+
+#[test]
+fn the_engine_works_without_files_and_opens_the_same_state() {
+    use splitwise_core_engine::{execute_in, SplitwiseService};
+    let mut page = SplitwiseService::in_memory(None).expect("empty");
+    execute_in(&mut page, &json!({ "cmd": "list_friends" }).to_string());
+    assert_eq!(page.revision(), 0, "reading changes nothing");
+    execute_in(&mut page, &json!({ "cmd": "add_friend", "payload": { "name": "Rahul" } }).to_string());
+    assert_eq!(page.revision(), 1);
+
+    // What the browser saved opens on a phone, and the other way round.
+    let phone = Phone::new();
+    std::fs::write(phone.0.join("splitwise_state.json"), page.state_json().expect("json")).expect("write");
+    assert_eq!(phone.ok("list_friends", json!({}))[0]["user"]["name"], "Rahul");
+    phone.friend("Sana");
+    let mut again = SplitwiseService::in_memory(Some(&phone.state().to_string())).expect("opens");
+    assert!(execute_in(&mut again, &json!({ "cmd": "list_friends" }).to_string()).contains("Sana"));
+    assert!(SplitwiseService::in_memory(Some("not json")).is_err());
+}

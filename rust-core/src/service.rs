@@ -20,7 +20,7 @@ use crate::recurrence::collect_due_dates;
 use crate::sample_data::build_sample_state;
 use crate::share;
 use crate::splits::{compute_shares, validate_and_normalize_payers};
-use crate::store::{empty_state, JsonStore};
+use crate::store::{empty_state, parse_state, JsonStore};
 use chrono::Datelike;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -32,15 +32,31 @@ pub(crate) const AVATAR_PALETTE: &[&str] = &[
 const MAX_RECURRING_BATCH: usize = 366;
 
 pub struct SplitwiseService {
-    store: JsonStore,
+    /// Absent when the caller keeps the state itself, as the web app does.
+    store: Option<JsonStore>,
     state: AppState,
+    revision: u32,
 }
 
 impl SplitwiseService {
     pub fn open(data_dir: impl Into<PathBuf>) -> Result<Self, CoreError> {
         let store = JsonStore::open(data_dir)?;
         let state = store.load_or_init()?;
-        Ok(Self { store, state })
+        Ok(Self { store: Some(store), state, revision: 0 })
+    }
+
+    /// Keeps everything in memory. Save [`Self::state_json`] whenever [`Self::revision`] goes up.
+    pub fn in_memory(state_json: Option<&str>) -> Result<Self, CoreError> {
+        let state = state_json.map_or_else(|| Ok(empty_state()), |json| parse_state(json, "browser"))?;
+        Ok(Self { store: None, state, revision: 0 })
+    }
+
+    pub fn revision(&self) -> u32 {
+        self.revision
+    }
+
+    pub fn state_json(&self) -> Result<String, CoreError> {
+        serde_json::to_string(&self.state).map_err(|e| CoreError::Storage(e.to_string()))
     }
 
     pub fn state(&self) -> &AppState {
@@ -234,10 +250,13 @@ impl SplitwiseService {
     }
 
     fn persist_or_rollback<T>(&mut self, prev: AppState, out: T) -> Result<T, CoreError> {
-        if let Err(err) = self.store.save_atomic(&self.state) {
-            self.state = prev;
-            return Err(err);
+        if let Some(store) = &self.store {
+            if let Err(err) = store.save_atomic(&self.state) {
+                self.state = prev;
+                return Err(err);
+            }
         }
+        self.revision = self.revision.wrapping_add(1);
         Ok(out)
     }
 

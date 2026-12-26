@@ -2,6 +2,7 @@
 members = [
     "rust-core",
     "rust-ffi",
+    "rust-wasm",
 ]
 resolver = "2"
 
