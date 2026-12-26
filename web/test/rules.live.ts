@@ -208,6 +208,8 @@ test("the website goes from account to account, with everything going through th
     return arrived();
   };
   const leave = async () => {
+    // The page does this after every change.
+    void syncNow();
     await until("everything saved", () => !unsaved());
     forgetDevice();
     expect(run<GroupSummary[]>("list_groups", {})).toEqual([]);

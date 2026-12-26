@@ -140,6 +140,25 @@ test("everything is saved without asking, and signing out and in again changes w
   expect(run<User>("get_profile")).toMatchObject({ name: "Asha", email: "asha@example.com" });
 });
 
+test("signing out in the middle of anything leaves nothing behind", async () => {
+  run("add_expense", cost(null, "u_self", 6_000, ["u_self", rohan()]));
+  await settle();
+  // One more step gets done each time before signing out.
+  for (let steps = 0; steps < 60; steps++) {
+    forgetDevice();
+    signIn();
+    const syncing = syncNow();
+    for (let i = 0; i < steps; i++) await Promise.resolve();
+    forgetDevice();
+    if (steps % 2) signIn({ id: "zoe", name: "Zoe", email: "zoe@example.com" });
+    await syncing;
+    await settle();
+    expect(groupNames()).toEqual([]);
+    expect(run<unknown[]>("list_friends")).toEqual([]);
+    expect(server.recordsOf("account zoe").every((record) => !record.body.includes("Rohan"))).toBe(true);
+  }
+});
+
 test("a name the user chose is kept", async () => {
   run("update_profile", { name: "Ash" });
   await settle();

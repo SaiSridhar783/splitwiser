@@ -140,10 +140,12 @@ function retryLater() {
   retry = setTimeout(() => void syncNow(), RETRY_MS);
 }
 
+/** True once somebody signed out, here or in another tab. Ask after every wait, before touching what is on the device. */
+const isOver = (server: Cloud) => server !== cloud || !personal();
+
 async function round() {
   const server = cloud;
-  // Another tab can have signed out a moment ago.
-  if (!server || !personal()) return;
+  if (!server || isOver(server)) return;
   let complete = true;
   const attempt = async (work: () => Promise<unknown>) => {
     try {
@@ -151,7 +153,6 @@ async function round() {
     } catch {
       complete = false;
     }
-    return server === cloud && personal() !== undefined;
   };
 
   if (!listeners.has(GROUPS)) {
@@ -161,17 +162,24 @@ async function round() {
     }, lost(GROUPS)));
   }
   for (const code of toLeave()) {
-    if (!(await attempt(async () => {
+    await attempt(async () => {
       await server.leave(code);
+      if (isOver(server)) return;
       known?.delete(code);
-      if (server === cloud) run("mark_group_left", { code });
-    }))) return;
+      run("mark_group_left", { code });
+    });
+    if (isOver(server)) return;
   }
   const groupsAreHere = known !== null;
-  if (!(await attempt(() => followAccount(server)))) return;
+  await attempt(() => followAccount(server));
+  if (isOver(server)) return;
   // What the account already has comes first, or a new device would overwrite it with nothing.
   if (personal()!.cursor_ms === 0) {
-    if (!(await attempt(async () => merge(PERSONAL, await server.fetch(PERSONAL))))) return;
+    await attempt(async () => {
+      const batch = await server.fetch(PERSONAL);
+      if (!isOver(server)) merge(PERSONAL, batch);
+    });
+    if (isOver(server)) return;
     if (personal()!.cursor_ms === 0) return retryLater();
   }
   for (const { group } of run<GroupSummary[]>("list_groups", { include_archived: true })) {
@@ -186,7 +194,7 @@ async function round() {
   }
   for (const info of all) {
     complete = (await exchange(server, info)) && complete;
-    if (server !== cloud) return;
+    if (isOver(server)) return;
   }
   if (!complete) retryLater();
   else if (groupsAreHere) arriving.value = false;
@@ -202,7 +210,9 @@ async function followAccount(server: Cloud) {
     if (info.code !== PERSONAL && info.online && !groups.has(info.code)) run("drop_shared_group", { group_id: info.group_id });
   }
   for (const [code, member] of groups) {
-    if (!here.has(code) && !unusable.has(code)) await bringBack(server, code, member);
+    if (here.has(code) || unusable.has(code)) continue;
+    await bringBack(server, code, member);
+    if (isOver(server)) return;
   }
 }
 
@@ -220,6 +230,7 @@ async function bringBack(server: Cloud, code: string, member: string) {
       return server.leave(code);
     }
   }
+  if (isOver(server)) return;
   try {
     const { id } = run<Group>("join_shared_group", { code, records: batch.records, member_id: member, cursor_ms: batch.cursor });
     run("mark_group_online", { group_id: id });
@@ -246,12 +257,13 @@ async function exchange(server: Cloud, { group_id, code, self_member_id, cursor_
   try {
     if (!online) {
       await server.open(code, self_member_id, cursor_ms > 0);
-      if (server !== cloud) return false;
+      if (isOver(server)) return false;
       run("mark_group_online", { group_id });
       known?.set(code, self_member_id);
     }
     if (cut.has(group_id)) {
       if (code !== PERSONAL && !(await server.isIn(code))) throw new NotAllowed();
+      if (isOver(server)) return false;
       cut.delete(group_id);
     }
     if (!listeners.has(group_id)) {
@@ -265,14 +277,15 @@ async function exchange(server: Cloud, { group_id, code, self_member_id, cursor_
         if (change.kind === "member" && JSON.parse(change.body).removed) await server.shutOut(code, change.id.slice("member:".length));
       }
       const stored = await server.push(code, changes);
-      if (server !== cloud || !everything().some((info) => info.group_id === group_id)) return true;
+      if (isOver(server) || !everything().some((info) => info.group_id === group_id)) return true;
       run("mark_shared_pushed", { group_id, records: stored.map(({ id, version }) => ({ id, version })) });
     }
     setStatus(group_id, "saved");
     return true;
   } catch (problem) {
-    if (server !== cloud) return false;
-    if (problem instanceof NotAllowed && code !== PERSONAL && !(await server.isIn(code).catch(() => true))) {
+    const isOut = problem instanceof NotAllowed && code !== PERSONAL && !(await server.isIn(code).catch(() => true));
+    if (isOver(server)) return false;
+    if (isOut) {
       const name = run<GroupSummary[]>("list_groups", { include_archived: true }).find(({ group }) => group.id === group_id)?.group.name;
       run("drop_shared_group", { group_id });
       removedFrom.value = name ?? null;
