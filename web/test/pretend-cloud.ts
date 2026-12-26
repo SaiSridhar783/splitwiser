@@ -76,6 +76,7 @@ export class PretendServer {
       if (group.invite) this.invites.delete(group.invite);
       if (invite) this.invites.set(invite, code);
       group.invite = invite;
+      for (const [who, as] of group.people) if (as === null && who !== account) group.people.delete(who);
     };
     return {
       push: async (code, records) => {
@@ -127,8 +128,11 @@ export class PretendServer {
       shutOut: async (code, member) => {
         await reach(code);
         const { people } = this.groups.get(code)!;
-        for (const [who, as] of people) if (as === member && who !== account) people.delete(who);
+        const theirs = [...people].filter(([who, as]) => as === member && who !== account);
+        for (const [who] of theirs) people.delete(who);
+        if (theirs.length === 0) return;
         setInvite(code, null);
+        this.tell(code);
       },
       invite: async (code) => {
         await reach(code);

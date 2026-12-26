@@ -99,7 +99,10 @@ import com.splitwiseclone.ui.components.RowDivider
 import com.splitwiseclone.ui.components.SectionHeader
 import com.splitwiseclone.ui.components.SwitchRow
 import com.splitwiseclone.ui.components.currencyLabel
+import com.splitwiseclone.cloud.overall
 import com.splitwiseclone.ui.share.rememberSignIn
+import com.splitwiseclone.ui.share.savingState
+import com.splitwiseclone.ui.share.signedInMessage
 import com.splitwiseclone.ui.theme.ThemeMode
 import kotlinx.coroutines.launch
 
@@ -139,22 +142,21 @@ fun AccountSettingsScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val cloudUser by container.sync.user.collectAsStateWithLifecycle()
-    val signIn = rememberSignIn(container.sync) { restored, error ->
+    val syncStatus by container.sync.status.collectAsStateWithLifecycle()
+    val signIn = rememberSignIn(container.sync) { groups, error ->
         when {
             error != null -> viewModel.notifyMessage(error, isError = true)
-            restored != null -> {
+            groups != null -> {
                 viewModel.refresh()
                 onDataChanged()
-                viewModel.notifyMessage(
-                    when (restored) {
-                        0 -> "Signed in"
-                        1 -> "Signed in. 1 group is back."
-                        else -> "Signed in. $restored groups are back."
-                    },
-                )
+                viewModel.notifyMessage(signedInMessage(groups))
             }
         }
     }
+    // Something may have come from another device, such as a new name.
+    LaunchedEffect(container) { container.sync.incoming.collect { viewModel.refresh() } }
+    /** Whether something would be lost by signing out. Null while not asking. */
+    var signOutLoses by remember { mutableStateOf<Boolean?>(null) }
 
     var showProfileDialog by remember { mutableStateOf(false) }
     var showCurrencyDialog by remember { mutableStateOf(false) }
@@ -287,16 +289,22 @@ fun AccountSettingsScreen(
                         val account = cloudUser
                         ListCard(Modifier.padding(top = 12.dp)) {
                             ListRow(
-                                title = if (account == null) "Sign in with Google" else "Signed in with Google",
-                                subtitle = account?.email ?: "To share groups, and get them back on a new phone",
+                                title = if (account == null) "Sign in with Google" else savingState(syncStatus.overall()).first,
+                                subtitle = if (account == null) {
+                                    "Saves everything to your account, so it is there on any phone or browser"
+                                } else {
+                                    account.email
+                                },
                                 subtitleMaxLines = 2,
                                 onClick = signIn.takeIf { account == null },
-                                leading = { IconTile(Icons.Default.AccountCircle) },
+                                leading = {
+                                    IconTile(if (account == null) Icons.Default.AccountCircle else savingState(syncStatus.overall()).second)
+                                },
                                 trailing = {
                                     if (account == null) {
                                         RowChevron()
                                     } else {
-                                        TextButton(onClick = { scope.launch { container.sync.signOut() } }) {
+                                        TextButton(onClick = { scope.launch { signOutLoses = container.sync.hasUnsaved() } }) {
                                             Text("Sign out")
                                         }
                                     }
@@ -439,35 +447,38 @@ fun AccountSettingsScreen(
                             title = "Share a backup",
                             onClick = { viewModel.prepareBackupExport(BackupExportAction.SHARE) },
                         )
-                        RowDivider()
-                        SettingsRow(
-                            icon = Icons.Default.Upload,
-                            title = "Restore a backup",
-                            subtitle = "Replaces what is on this phone",
-                            onClick = {
-                                openBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                            },
-                        )
-                        RowDivider()
-                        SettingsRow(
-                            icon = Icons.Default.Science,
-                            title = "Load sample data",
-                            subtitle = "Replaces what is on this phone",
-                            onClick = { showSampleDataConfirm = true },
-                        )
-                        RowDivider()
-                        ListRow(
-                            title = "Erase everything",
-                            titleColor = MaterialTheme.colorScheme.error,
-                            onClick = { showResetStep1 = true },
-                            leading = {
-                                IconTile(
-                                    icon = Icons.Default.DeleteForever,
-                                    tint = MaterialTheme.colorScheme.onErrorContainer,
-                                    background = MaterialTheme.colorScheme.errorContainer,
-                                )
-                            },
-                        )
+                        // These replace what is on the phone, which is not what anyone wants for their account.
+                        if (cloudUser == null) {
+                            RowDivider()
+                            SettingsRow(
+                                icon = Icons.Default.Upload,
+                                title = "Restore a backup",
+                                subtitle = "Replaces what is on this phone",
+                                onClick = {
+                                    openBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                },
+                            )
+                            RowDivider()
+                            SettingsRow(
+                                icon = Icons.Default.Science,
+                                title = "Load sample data",
+                                subtitle = "Replaces what is on this phone",
+                                onClick = { showSampleDataConfirm = true },
+                            )
+                            RowDivider()
+                            ListRow(
+                                title = "Erase everything",
+                                titleColor = MaterialTheme.colorScheme.error,
+                                onClick = { showResetStep1 = true },
+                                leading = {
+                                    IconTile(
+                                        icon = Icons.Default.DeleteForever,
+                                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                                        background = MaterialTheme.colorScheme.errorContainer,
+                                    )
+                                },
+                            )
+                        }
                     }
                 }
 
@@ -491,7 +502,11 @@ fun AccountSettingsScreen(
                 item(key = "about") {
                     Text(
                         text = "Splitwiser ${BuildConfig.VERSION_NAME}, engine ${state.engineVersion.ifBlank { "unknown" }}. " +
-                            "Groups you share are saved online. Everything else stays on this phone.",
+                            if (cloudUser != null) {
+                                "Everything is saved to your account, except receipt photos. Only people you invite can see a group."
+                            } else {
+                                "Everything stays on this phone until you sign in."
+                            },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 20.dp),
@@ -532,6 +547,35 @@ fun AccountSettingsScreen(
             errorMessage = state.errorMessage,
             onSaveRate = { code, rate -> viewModel.updateFxRate(code, rate) },
             onDismiss = { showFxDialog = false },
+        )
+    }
+
+    signOutLoses?.let { hasUnsaved ->
+        ConfirmDeleteDialog(
+            title = "Sign out?",
+            message = if (hasUnsaved) {
+                "Some changes are not saved online yet. If you sign out now, they are lost. " +
+                    "Check your connection and wait a moment to keep them."
+            } else {
+                "Your groups and expenses leave this phone, and come back when you sign in again. " +
+                    "Receipt photos are only kept here, so they are deleted."
+            },
+            confirmLabel = "Sign out",
+            onConfirm = {
+                signOutLoses = null
+                scope.launch {
+                    container.sync.signOut().fold(
+                        onSuccess = {
+                            container.receiptStorage.deleteAll()
+                            viewModel.refresh()
+                            onDataChanged()
+                            viewModel.notifyMessage("Signed out")
+                        },
+                        onFailure = { viewModel.notifyMessage(it.message ?: "Could not sign out. Try again.", isError = true) },
+                    )
+                }
+            },
+            onDismiss = { signOutLoses = null },
         )
     }
 

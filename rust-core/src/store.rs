@@ -149,5 +149,6 @@ pub fn empty_state() -> AppState {
         budgets: Vec::new(),
         shared_groups: Vec::new(),
         account_id: None,
+        leaving: Default::default(),
     }
 }

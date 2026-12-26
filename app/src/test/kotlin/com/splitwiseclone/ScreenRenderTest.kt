@@ -1,5 +1,14 @@
 package com.splitwiseclone
 
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
+import com.splitwiseclone.bridge.CreateExpenseRequest
+import com.splitwiseclone.bridge.ExpenseCategory
+import com.splitwiseclone.bridge.ExpensePayer
+import com.splitwiseclone.bridge.Group
+import com.splitwiseclone.bridge.SplitInput
+import com.splitwiseclone.bridge.SplitwiseEngine
+import com.splitwiseclone.bridge.findOrAddPerson
 import android.app.Application
 import android.graphics.Bitmap
 import android.os.Looper
@@ -225,7 +234,7 @@ class ScreenRenderTest {
         compose.onNodeWithText("Split your first bill").assertIsDisplayed()
         shoot("first-run-home")
         shootFormDialog("first-run-new-group", compose.onNodeWithText("Create a group"))
-        tapText("Look around with sample data")
+        tapText("Try it with sample data")
         compose.onNodeWithText("Overall, you are owed").assertIsDisplayed()
     }
 
@@ -255,57 +264,100 @@ class ScreenRenderTest {
         assertEquals(25_000L, rahul.balancesByCurrency.single().amountMinor)
     }
 
+    /** A group with two friends and a dinner in it. */
+    private suspend fun SplitwiseEngine.addGoaTrip(): Group {
+        val friends = listOf("Rohan Mehta", "Maya Chen").map { findOrAddPerson(it, emptyList()).getOrThrow().id }
+        val everyone = listOf("u_self") + friends
+        val group = createGroup(CreateGroupRequest("Goa Beach Trip", GroupType.TRIP, everyone)).getOrThrow()
+        addExpense(
+            CreateExpenseRequest(
+                groupId = group.id,
+                description = "Sunset dinner",
+                totalMinor = 480_000,
+                currency = "INR",
+                category = ExpenseCategory.DINING,
+                date = "2026-12-20",
+                payers = listOf(ExpensePayer("u_self", 480_000)),
+                splitInput = SplitInput.Equal(everyone),
+            ),
+        ).getOrThrow()
+        return group
+    }
+
+    /** Asha's phone, with that group online. */
+    private fun PretendServer.ashaWithGoaTrip(): Pair<GroupSync, String> = runBlocking {
+        val engine = newEngine("owner")
+        val group = engine.addGoaTrip()
+        val sync = GroupSync(engine, connect(CloudUser("asha", "Asha", null)))
+        sync to sync.invite(group.id).getOrThrow()
+    }
+
     @Test
-    fun aGroupCanBeSharedAndJoined() {
+    fun aGroupCanBeSharedAndSignedOutOfAndIntoAgain() {
         val server = PretendServer()
-        val asha = server.connect(CloudUser("asha", "Asha", "asha@example.com"))
+        val asha = server.connect(CloudUser("asha", "Asha", "asha@example.com"), signedIn = false)
         container = container.copyWith(GroupSync(engine, asha))
-        launch()
-        runBlocking { engine.updateProfile(UpdateProfileRequest(name = "Asha")).getOrThrow() }
-        tapText("Groups")
+        val goa = runBlocking { engine.addGoaTrip() }
+        launch(sampleData = false)
         tapText("Goa Beach Trip")
         shoot("light-group-not-shared")
         tapText("Invite others")
-        tapText("Share group")
+        tapText("Continue with Google")
+        letTypingSettle()
         compose.onNodeWithText("Send invitation").assertIsDisplayed()
         shoot("light-invite", isDialog())
+        val first = runBlocking { container.sync.invite(goa.id).getOrThrow() }
+        tapText("Cancel this link")
+        letTypingSettle()
+        compose.onNodeWithText("The link no longer works. Everyone who already joined is still in the group.").assertIsDisplayed()
+        shoot("light-invite-cancelled", isDialog())
+        tapText("Make a new link")
+        letTypingSettle()
+        compose.onNodeWithText("Send invitation").assertIsDisplayed()
         tapText("Done")
-        compose.onNodeWithText("Shared, nobody has joined yet").assertIsDisplayed()
 
-        val code = container.sync.groups.value.getValue("g_goa").code
-        val other = GroupSync(newEngine("other"), server.connect(CloudUser("rohan", "Rohan", null)))
-        runBlocking { other.join(other.find(code)!!.getOrThrow(), "u_rohan", null).getOrThrow() }
-        runBlocking { assertTrue(other.syncOnce()) }
+        val link = runBlocking { container.sync.invite(goa.id).getOrThrow() }
+        val rohan = GroupSync(newEngine("rohan"), server.connect(CloudUser("rohan", "Rohan", null)))
+        runBlocking {
+            assertTrue(rohan.find(first)!!.isFailure)
+            assertTrue(rohan.syncOnce())
+            rohan.join(rohan.find(link)!!.getOrThrow(), goa.memberIds[1], null).getOrThrow()
+            assertTrue(rohan.syncOnce())
+        }
         letTypingSettle()
-        compose.onNodeWithText("Shared, on 2 phones").assertIsDisplayed()
+        compose.onNodeWithText("Shared with 1 other person").assertIsDisplayed()
         shoot("light-group-shared")
-        tapText("Shared, on 2 phones")
-        tapText("Stop syncing on this phone")
-        letTypingSettle()
-        compose.onNodeWithText("Invite others").assertIsDisplayed()
-        assertTrue(runBlocking { engine.listSharedGroups().getOrThrow() }.isEmpty())
+
         tapIcon("Back")
         tapText("Account")
-        compose.onNodeWithText("asha@example.com").assertIsDisplayed()
+        compose.onAllNodesWithText("asha@example.com").onFirst().assertIsDisplayed()
+        compose.onNodeWithText("Saved online").assertIsDisplayed()
         shoot("light-account-signed-in")
+        tapText("Sign out")
+        shoot("light-sign-out", isDialog())
+        compose.onNode(hasText("Sign out") and hasAnyAncestor(isDialog()) and hasClickAction()).performClick()
+        letTypingSettle()
+        compose.onNodeWithText("Sign in with Google").assertIsDisplayed()
+        tapText("Groups")
+        compose.onNodeWithText("Goa Beach Trip").assertDoesNotExist()
+        compose.onNodeWithText("Split your first bill").assertIsDisplayed()
+        shoot("light-signed-out-home")
+        tapText("Sign in with Google")
+        letTypingSettle()
+        compose.onNodeWithText("Goa Beach Trip").assertIsDisplayed()
     }
 
     @Test
     fun aNewPersonCanJoinWithAnInvitation() {
         val server = PretendServer()
-        val owner = newEngine("owner")
-        val code = runBlocking {
-            owner.loadSampleData().getOrThrow()
-            GroupSync(owner, server.connect(CloudUser("asha", "Asha", null))).share("g_goa", "Asha").getOrThrow()
-        }
+        val (_, code) = server.ashaWithGoaTrip()
         val account = server.connect(CloudUser("sana", "Sana", null), signedIn = false)
         container = container.copyWith(GroupSync(engine, account))
         launch(sampleData = false)
         tapText("Join with a code")
-        compose.onNodeWithText("Continue with Google").assertIsDisplayed()
         shoot("light-join-sign-in")
-        account.signIn()
-        compose.waitForIdle()
+        tapText("Continue with Google")
+        letTypingSettle()
         compose.onNode(hasSetTextAction()).performTextInput(inviteMessage("Goa Beach Trip", code))
         letTypingSettle()
         compose.onNodeWithText("Which one is you?").assertIsDisplayed()
@@ -313,18 +365,14 @@ class ScreenRenderTest {
         shoot("light-join")
         tapText("Join group")
         letTypingSettle()
-        compose.onNodeWithText("Thalassa Sunset Dinner").assertIsDisplayed()
+        compose.onNodeWithText("Sunset dinner").assertIsDisplayed()
         shoot("light-joined-group")
     }
 
     @Test
     fun anInvitationLinkLeadsStraightToJoining() {
         val server = PretendServer()
-        val owner = newEngine("owner")
-        val code = runBlocking {
-            owner.loadSampleData().getOrThrow()
-            GroupSync(owner, server.connect(CloudUser("asha", "Asha", null))).share("g_goa", "Asha").getOrThrow()
-        }
+        val (_, code) = server.ashaWithGoaTrip()
         val account = server.connect(CloudUser("maya", "Maya", null), signedIn = false)
         container = container.copyWith(GroupSync(engine, account))
         runBlocking { engine.updateProfile(UpdateProfileRequest(name = "Maya")).getOrThrow() }
@@ -339,7 +387,7 @@ class ScreenRenderTest {
         // Her name is in the group, so all that is left is one button.
         tapText("Join group")
         letTypingSettle()
-        compose.onNodeWithText("Thalassa Sunset Dinner").assertIsDisplayed()
+        compose.onNodeWithText("Sunset dinner").assertIsDisplayed()
     }
 
     @Test

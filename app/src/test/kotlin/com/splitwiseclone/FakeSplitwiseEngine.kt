@@ -80,6 +80,7 @@ import com.splitwiseclone.bridge.UpdateRecurringRequest
 import com.splitwiseclone.bridge.UpdateSettlementRequest
 import com.splitwiseclone.bridge.UpdateSettingsRequest
 import com.splitwiseclone.bridge.UpiUriResponse
+import com.splitwiseclone.bridge.UseAccountRequest
 import com.splitwiseclone.bridge.User
 import java.net.URLEncoder
 
@@ -926,7 +927,13 @@ class FakeSplitwiseEngine : SplitwiseEngine {
 
     // Sharing is tested against the real engine, in GroupSyncTest.
     override suspend fun shareGroup(groupId: String, yourName: String?) = notFaked<SharedGroupInfo>()
-    override suspend fun stopSharing(groupId: String) = notFaked<DeleteAck>()
+    override suspend fun useAccount(request: UseAccountRequest) = notFaked<Boolean>()
+    override suspend fun signOut() = notFaked<Unit>()
+    override suspend fun newCode() = notFaked<String>()
+    override suspend fun markGroupOnline(groupId: String) = notFaked<Unit>()
+    override suspend fun dropSharedGroup(groupId: String) = notFaked<DeleteAck>()
+    override suspend fun listGroupsToLeave() = Result.success(emptyList<String>())
+    override suspend fun markGroupLeft(code: String) = notFaked<Unit>()
     override suspend fun listSharedGroups() = Result.success(emptyList<SharedGroupInfo>())
     override suspend fun sharedChanges(groupId: String) = notFaked<List<SharedRecord>>()
     override suspend fun markSharedPushed(groupId: String, records: List<SharedRecord>) = notFaked<Boolean>()

@@ -250,7 +250,7 @@ fun GroupDetailScreen(
                 }
                 item(key = "sharing") {
                     Box(Modifier.padding(top = 12.dp)) {
-                        SharingCard(container, detail.group, state.currentUser, onDataChanged)
+                        SharingCard(container, detail.group, onDataChanged)
                     }
                 }
                 item(key = "tabs") {
@@ -341,7 +341,6 @@ fun GroupDetailScreen(
             onConfirm = {
                 showDeleteConfirm = false
                 vm.deleteGroup {
-                    container.sync.onGroupDeleted(groupId)
                     onDataChanged()
                     onNavigateBack()
                 }

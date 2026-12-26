@@ -707,6 +707,7 @@ pub fn build_sample_state() -> Result<AppState, CoreError> {
         fx_rates: default_fx_rates(),
         shared_groups: Vec::new(),
         account_id: None,
+        leaving: Default::default(),
         budgets: vec![
             make_budget("bud_all", None, 150_000),
             make_budget("bud_dining", Some(ExpenseCategory::Dining), 12_000),

@@ -199,7 +199,8 @@ fn personal_records(state: &AppState, shared: &SharedGroup) -> Result<Vec<Outgoi
             Some(("person", _)) => SharedRecordKind::Person,
             Some(("rule", _)) => SharedRecordKind::Rule,
             Some(("budget", _)) => SharedRecordKind::Budget,
-            _ => continue,
+            // An expense or a payment, which went back to the group it once came from.
+            _ => SharedRecordKind::Expense,
         };
         out.push(Outgoing::new(id.clone(), kind, "null".to_string()));
     }
@@ -446,6 +447,12 @@ fn apply_one(state: &mut AppState, index: usize, record: &SharedRecord, announce
         state.users.iter().find(|u| u.id == actor)
             .map_or_else(|| "Someone".to_string(), |u| if u.is_current_user { "You".to_string() } else { u.name.clone() })
     };
+    if personal && record.body == "null" && matches!(record.kind, SharedRecordKind::Expense | SharedRecordKind::Settlement) {
+        let before = state.expenses.len() + state.settlements.len();
+        state.expenses.retain(|e| e.group_id.is_some() || e.id != record.id);
+        state.settlements.retain(|s| s.group_id.is_some() || s.id != record.id);
+        return Ok(before != state.expenses.len() + state.settlements.len());
+    }
     match record.kind {
         SharedRecordKind::Group => {
             let gid = group_id.unwrap_or_default();
@@ -868,6 +875,11 @@ pub fn join(state: &mut AppState, req: JoinSharedGroupRequest) -> Result<Group, 
             me.avatar_color = colour;
         }
     }
+    // Somebody who deleted this group kept its expenses without a group. They are in it again now.
+    let theirs: BTreeSet<&String> = req.records.iter().map(|r| &r.id).collect();
+    state.expenses.retain(|e| e.group_id.is_some() || !theirs.contains(&e.id));
+    state.settlements.retain(|s| s.group_id.is_some() || !theirs.contains(&s.id));
+    state.leaving.remove(&code);
     let ts = now_rfc3339();
     let gid = group.id.clone();
     let self_member_id = member.map_or_else(|| my_shared_id(state), |m| m.id.clone());

@@ -2,8 +2,9 @@
 
 Android app and website for splitting shared costs. Both are a thin UI over one pure-Rust engine that
 owns all data and all money maths. Everything lives in one JSON document on the device and works offline.
-Groups the user chooses to share are also kept in Cloud Firestore, so that others can use them from their
-own phones. iPhones use the website, added to the Home Screen.
+Once somebody signs in with Google, all of it is also kept in Cloud Firestore under their account: it shows up on
+every device they sign in on, and leaves a device when they sign out. Groups can be shared with others through a
+link. iPhones use the website, added to the Home Screen.
 
 ## Layout
 
@@ -13,11 +14,11 @@ own phones. iPhones use the website, added to the Home Screen.
 | `rust-core/CONTRACT.md` | The command and DTO contract. Update it with every engine API change. |
 | `rust-ffi/` | JNI and C wrapper around the core. |
 | `rust-wasm/` | The core for the browser. It keeps the state in memory; the page saves it. |
-| `web/` | The website: Preact and TypeScript, built with Bun. `src/engine.ts` runs commands and saves to localStorage, `src/sync.ts` and `src/cloud.ts` mirror the Android `cloud/` package, `src/draft.ts` is the expense form's logic, `src/screens/` has one file per page, `src/ui.tsx` the shared pieces. |
+| `web/` | The website: Preact and TypeScript, built with Bun. `src/engine.ts` runs commands and saves to localStorage, `src/sync.ts`, `src/store.ts` and `src/cloud.ts` mirror the Android `cloud/` package, `src/draft.ts` is the expense form's logic, `src/screens/` has one file per page, `src/ui.tsx` the shared pieces. |
 | `firebase.json` | How the website is hosted. |
 | `app/src/main/kotlin/com/splitwiseclone/bridge/` | Kotlin side of the contract: DTOs, `SplitwiseEngine`, `RustJniEngine`. |
-| `app/.../cloud/` | Shared groups: `GroupSync` carries records between the engine and `GroupCloud` (Firestore, Google sign-in). |
-| `firestore.rules` | Who may read and write online. Has to be published by hand in the Firebase console. |
+| `app/.../cloud/` | `GroupSync` carries records between the engine and the account's `AccountStore` (`FirestoreStore`); `GroupCloud` is Google sign-in. |
+| `firestore.rules` | Who may read and write online. Test with `bun run test:rules`, publish as described in the build guide. |
 | `app/.../ui/<area>/` | One package per area: `share`, `groups` (the first screen), `friends`, `expenses`, `settle`, `plan` (budgets, recurring), `insights`, `activity`, `settings`. Screen and view model side by side. |
 | `app/.../ui/components/` | Shared building blocks. Look here before writing a new one. |
 | `app/.../ui/theme/` | Colours, type, shapes. |
@@ -29,11 +30,21 @@ own phones. iPhones use the website, added to the Home Screen.
 - The engine is the only place that computes balances, splits or debts. The UI formats and displays.
 - To clear a balance with a friend use `settleFriend`, not one ungrouped `recordSettlement`: the
   latter zeroes the friend's total while their groups still show the debt.
-- All merging of shared groups happens in `rust-core/src/share.rs`. Kotlin only moves records; it never
-  looks inside `body` or decides which version wins.
-- Anything new that a person might want kept private must stay out of `current_records` in `share.rs`.
-  `private_details_stay_on_the_phone` tests this.
-- After any edit, screens call `onDataChanged`; that is also what sends shared changes.
+- All merging happens in `rust-core/src/share.rs`. The apps only move records; they never decide which version
+  wins, and look inside `body` only to see that a member was removed.
+- What is in no group (friends, single costs, recurring bills, budgets, the profile) is one more set of records,
+  called `personal`, which only the account itself can read. Anything new that people would want on their other
+  devices goes into `personal_records` in `share.rs`; anything private must stay out of `current_records`, which
+  everyone in a group sees. `private_details_stay_on_the_phone` tests this.
+- Every detail has one owner. Someone who has joined a group decides on their own name and colour there, and the
+  account's own record of them does not count as an edit (`owned_elsewhere`). Without that, two devices overwrite
+  each other for ever.
+- Access goes by account. `groups/{code}/people/{uid}` is what lets someone in; a link holds a separate invite code
+  that can be cancelled. Removing a member deletes their entry before the removal is sent.
+- A device new to an account fetches first and sends afterwards, or it would overwrite the account with nothing.
+- Work done for an account must not land after signing out: in Kotlin, change the engine through `change(session)`;
+  in TypeScript, check `server === cloud` after every wait.
+- After any edit, screens call `onDataChanged`; that is also what sends changes.
 - The engine runs one command at a time (`COMMANDS` in `lib.rs`). Without that, a sync during a save
   loses data.
 - State changes go through `persist_or_rollback` or `change`, so a failed write never leaves memory and disk apart.
@@ -44,7 +55,7 @@ own phones. iPhones use the website, added to the Home Screen.
 - Engine errors are shown to people as they are, so they are written for them: "₹50.00 left to split",
   never field names or minor units.
 - Firestore turns requests down at once until it has reconnected, for example when a link brings the app back
-  from the background. Read through `fromServer` (both apps), which keeps asking, and never show Firestore's
+  from the background. Read through `reconnecting` (both apps), which keeps asking, and never show Firestore's
   own messages.
 - The website and the Android app show the same things in the same words. Change both, or say why not.
 - In the browser another tab can change the data. `run()` in `web/src/engine.ts` checks for that before
@@ -83,6 +94,7 @@ bun run engine      # compile the engine for the browser; needs `cargo install w
 bun run dev         # http://localhost:4173, rebuilds on changes
 bun test            # money, expense form, and sync against a pretend server, all with the real engine
 bun run check       # types
+bun run test:rules  # firestore.rules and store.ts in Google's emulator; needs Java
 bun run deploy      # build and put online; needs `bunx firebase-tools login` once
 ```
 
@@ -96,9 +108,9 @@ cargo build -p splitwise-ffi               # engine for this computer, needed by
 .\gradlew.bat :app:assembleDebug           # APK (run the line above first)
 ```
 
-Sharing needs `app/google-services.json` from the Firebase console (gitignored). It must have been
+Accounts and sharing need `app/google-services.json` from the Firebase console (gitignored). It must have been
 downloaded after Google sign-in was turned on and the signing key's SHA-1 was added, or it has no web
-client ID. Without the file the app builds and simply does not offer sharing.
+client ID. Without the file the app builds and simply does not offer signing in.
 
 `assembleBeta` makes the APK to hand to friends: minified, same application ID as debug. All APKs people
 install must be signed with the same key, or Android refuses the update and Google sign-in fails.
@@ -111,8 +123,12 @@ SHA-256 there. The site has to stay on `firebaseapp.com`: Google sign-in is set 
 the engine's code, for one device and for three that edit offline. It must never import engine maths, and a new
 way to split or pay has to be added there too.
 
+`rust-core/tests/accounts.rs` has several devices of one account, and several accounts on one device, working
+offline and syncing now and then; whatever they do, they have to end up the same.
+
 `GroupSyncTest` runs several real engines against `PretendServer`, which follows the same rules as
-`firestore.rules`. Keep the two in step, along with `web/test/pretend-cloud.ts`. `ScreenRenderTest` drives the real screens against the real engine and saves a picture of each to
+`firestore.rules`. Keep the two in step, along with `web/test/pretend-cloud.ts`. The real rules are tested in
+`web/test/rules.live.ts`. `ScreenRenderTest` drives the real screens against the real engine and saves a picture of each to
 `app/build/screens`. Look at those after any UI change. It is skipped if the host engine is not built.
 A dialog containing a text field never goes idle under Robolectric; capture it with `shootFormDialog`.
 Text inside `BalanceText` and the floating buttons is exposed as a content description, not as text.
@@ -122,17 +138,15 @@ The test build reads the same variable. Toolchain setup is in `docs/ENVIRONMENT_
 
 ## Known limits
 
-- Only shared groups are online. Friends outside groups, budgets, recurring rules and receipt photos stay
-  on the phone; the JSON backup is the way to move them.
-- Whoever has a group's code can read and change it. There is no way yet to change a code or lock
-  someone out.
-- Whoever has a group's link can see and change it, also after being removed from the group. There is no way yet
-  to cancel a link.
+- Receipt photos are not online. They stay on the device and are deleted when signing out.
+- Anyone in a group can change anything in it, make and cancel its link, and take others out.
+- Someone who is taken out can write nothing from that moment, but if the group is open on their screen Firestore
+  may take a while to stop showing them changes.
+- Version 1.4.0 and older cannot sync any more: the access rules changed with accounts in 1.5.0.
 - The website keeps everything in localStorage, about 1.5 KB per expense. Browsers allow a few MB, so it is full
   after some thousand expenses (sooner in Safari). It then refuses to save and says so.
 - The website has no app lock and cannot remind you or add recurring bills while it is closed; it catches up
-  when opened. Its data belongs to one browser, and on an iPhone Safari and the Home Screen app keep
-  separate copies. Shared groups come back in either by signing in.
+  when opened. On an iPhone, Safari and the Home Screen app each need signing in once.
 - When two people edit the same expense, the later edit replaces the earlier one as a whole.
 - `join_group_by_invite` and `Group.invite_code` are leftovers from before sharing and are not used.
 - Exchange rates are typed in by the user; the defaults are approximate.

@@ -97,9 +97,22 @@ interface SplitwiseEngine {
     suspend fun exportBackupJson(): Result<ExportFileResponse>
     suspend fun importBackupJson(jsonContent: String): Result<BootstrapData>
 
-    // Groups shared between phones
+    // Accounts, and groups shared between people
     suspend fun shareGroup(groupId: String, yourName: String?): Result<SharedGroupInfo>
-    suspend fun stopSharing(groupId: String): Result<DeleteAck>
+    /** Makes everything on this phone belong to the account. True unless it did already. */
+    suspend fun useAccount(request: UseAccountRequest): Result<Boolean>
+
+    /** Empties the phone, apart from settings that are about the phone itself. */
+    suspend fun signOut(): Result<Unit>
+    suspend fun newCode(): Result<String>
+    suspend fun markGroupOnline(groupId: String): Result<Unit>
+
+    /** Takes a group off this phone without touching it anywhere else. */
+    suspend fun dropSharedGroup(groupId: String): Result<DeleteAck>
+
+    /** Codes of groups deleted here that the account still has to leave. */
+    suspend fun listGroupsToLeave(): Result<List<String>>
+    suspend fun markGroupLeft(code: String): Result<Unit>
     suspend fun listSharedGroups(): Result<List<SharedGroupInfo>>
     suspend fun sharedChanges(groupId: String): Result<List<SharedRecord>>
     suspend fun markSharedPushed(groupId: String, records: List<SharedRecord>): Result<Boolean>

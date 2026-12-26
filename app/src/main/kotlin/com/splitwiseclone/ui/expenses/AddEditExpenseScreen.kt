@@ -171,7 +171,7 @@ fun AddEditExpenseScreen(
                         vm.save { savedId ->
                             val name = state.description.trim()
                             when {
-                                state.isEditing -> onSaved(null, "Changes saved")
+                                state.isEditing -> onSaved(savedId.takeIf { it != expenseId }, "Changes saved")
                                 savedId != null && !state.isRecurring -> onSaved(savedId, "$name added")
                                 else -> onSaved(null, "$name will repeat ${frequencyLabel(state.recurrenceFrequency).lowercase()}")
                             }

@@ -15,6 +15,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.PersonAdd
@@ -126,6 +127,9 @@ internal fun QuickAddField(
 
 @Composable
 internal fun GettingStarted(
+    /** Null once signed in, or when the app was built without a server. */
+    onSignIn: (() -> Unit)?,
+    isSignedIn: Boolean,
     onAddFriend: () -> Unit,
     onCreateGroup: () -> Unit,
     onJoinGroup: (() -> Unit)?,
@@ -138,13 +142,26 @@ internal fun GettingStarted(
             modifier = Modifier.padding(start = 4.dp, top = 12.dp),
         )
         Text(
-            text = "Add the people you share costs with, and Splitwiser keeps track of who owes whom. " +
-                "Everything stays on this phone unless you share a group.",
+            text = "Add the people you share costs with, and Splitwiser keeps track of who owes whom." + when {
+                isSignedIn -> " It is all saved to your account."
+                onSignIn != null -> " Sign in to have it on all your devices."
+                else -> ""
+            },
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(start = 4.dp, top = 8.dp, bottom = 20.dp),
         )
         ListCard {
+            if (onSignIn != null) {
+                ListRow(
+                    title = "Sign in with Google",
+                    subtitle = "Brings your groups to this phone",
+                    onClick = onSignIn,
+                    leading = { IconTile(Icons.Default.AccountCircle) },
+                    trailing = { RowChevron() },
+                )
+                RowDivider()
+            }
             ListRow(
                 title = "Add a friend",
                 subtitle = "For one-off costs between two people",
@@ -170,14 +187,16 @@ internal fun GettingStarted(
                     trailing = { RowChevron() },
                 )
             }
-            RowDivider()
-            ListRow(
-                title = "Look around with sample data",
-                subtitle = "You can erase it later from Account",
-                onClick = onLoadSample,
-                leading = { IconTile(Icons.Default.Science) },
-                trailing = { RowChevron() },
-            )
+            if (!isSignedIn) {
+                RowDivider()
+                ListRow(
+                    title = "Try it with sample data",
+                    subtitle = "It goes away when you sign in",
+                    onClick = onLoadSample,
+                    leading = { IconTile(Icons.Default.Science) },
+                    trailing = { RowChevron() },
+                )
+            }
         }
     }
 }

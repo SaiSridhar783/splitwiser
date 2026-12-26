@@ -5,8 +5,10 @@ import com.splitwiseclone.bridge.Group
 import com.splitwiseclone.bridge.JoinSharedGroupRequest
 import com.splitwiseclone.bridge.SharedGroupInfo
 import com.splitwiseclone.bridge.SharedGroupPreview
+import com.splitwiseclone.bridge.SharedRecord
+import com.splitwiseclone.bridge.SharedRecordKind
 import com.splitwiseclone.bridge.SplitwiseEngine
-import com.splitwiseclone.bridge.UpdateProfileRequest
+import com.splitwiseclone.bridge.UseAccountRequest
 import com.splitwiseclone.bridge.User
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -14,6 +16,7 @@ import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -21,24 +24,59 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.util.concurrent.ConcurrentLinkedQueue
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 
-enum class SyncStatus { SAVING, SAVED, OFFLINE, SIGNED_OUT }
+enum class SyncStatus { SAVING, SAVED, OFFLINE }
+
+/** How far saving has got, everything taken together. */
+fun Map<String, SyncStatus>.overall(): SyncStatus = when {
+    SyncStatus.OFFLINE in values -> SyncStatus.OFFLINE
+    isEmpty() || SyncStatus.SAVING in values -> SyncStatus.SAVING
+    else -> SyncStatus.SAVED
+}
 
 /** New installs call the owner "You", which means nothing on anyone else's phone. */
 internal fun User?.needsName(): Boolean = this == null || name.isBlank() || name.equals("You", ignoreCase = true)
 
-/** A group found by its code, not joined yet. */
+/** A group found through a link, not joined yet. */
 class FoundGroup(val code: String, val preview: SharedGroupPreview, internal val batch: CloudBatch)
 
 /**
- * Keeps shared groups the same on every phone. The engine decides what changed and how to merge;
- * this carries records between it and [cloud]. Edits made without a connection wait in the engine.
+ * Keeps everything in the account that is signed in, and groups the same for everyone in them. The
+ * engine decides what changed and how to merge; this carries records between it and [cloud]. Edits
+ * made without a connection wait in the engine. The website does the same in `web/src/sync.ts`.
  */
 class GroupSync(private val engine: SplitwiseEngine, private val cloud: GroupCloud?) {
+
+    /** One account in use. Unless it [listens], every round also asks what is new. */
+    private class Session(val user: CloudUser, val store: AccountStore, val listens: Boolean) {
+        /** Everything on this phone belongs to the account. */
+        var isAdopted = false
+
+        /** The account's groups as the server last told us, or null when it has not yet. */
+        @Volatile
+        var known: Map<String, String>? = null
+
+        /** Groups that stopped sending changes. That happens to people who are taken out. */
+        val cut: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+        /** Groups that cannot be opened here, so as not to try again and again. */
+        val unusable: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    }
 
     /** False when the app was built without a server. */
     val available: Boolean = cloud != null
@@ -48,212 +86,320 @@ class GroupSync(private val engine: SplitwiseEngine, private val cloud: GroupClo
 
     private val _groups = MutableStateFlow<Map<String, SharedGroupInfo>>(emptyMap())
 
-    /** Shared groups on this phone, by group id. */
+    /** Groups kept online, by group id. */
     val groups: StateFlow<Map<String, SharedGroupInfo>> = _groups.asStateFlow()
 
     private val _status = MutableStateFlow<Map<String, SyncStatus>>(emptyMap())
     val status: StateFlow<Map<String, SyncStatus>> = _status.asStateFlow()
 
+    private val _arriving = MutableStateFlow(false)
+
+    /** True from signing in until what the account has is on this phone. */
+    val arriving: StateFlow<Boolean> = _arriving.asStateFlow()
+
     private val _incoming = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
-    /** Fires after someone else's change was merged in. */
+    /** Fires after something changed that was not done on this phone. */
     val incoming: SharedFlow<Unit> = _incoming.asSharedFlow()
 
+    private val _removedFrom = MutableSharedFlow<String>(extraBufferCapacity = 4, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    /** The name of a group somebody just took you out of. */
+    val removedFrom: SharedFlow<String> = _removedFrom.asSharedFlow()
+
     private val wake = Channel<Unit>(Channel.CONFLATED)
-    private val toForget = ConcurrentLinkedQueue<String>()
+    private val rounds = Mutex()
+    private val accountChanges = Mutex()
 
     /** Call after any edit; sends whatever changed. */
     fun notifyEdited() {
         wake.trySend(Unit)
     }
 
+    private fun openSession(user: CloudUser? = this.user.value, listens: Boolean = false): Session? =
+        user?.let { Session(it, cloud!!.storeOf(it), listens) }
+
+    /** Changes the engine on behalf of an account, unless that has been signed out meanwhile. */
+    private suspend fun <T> change(session: Session, work: suspend () -> Result<T>): Result<T> = accountChanges.withLock {
+        if (user.value?.id == session.user.id) work() else Result.failure(IllegalStateException("Signed out."))
+    }
+
     /** Listens and sends until cancelled. Run it while the app is on screen. */
     suspend fun run() {
-        val cloud = cloud ?: return
-        coroutineScope {
-            val listeners = mutableMapOf<String, Job>()
-            // Fires straight away, and again whenever someone signs in or out.
-            launch { cloud.user.collect { notifyEdited() } }
-            for (signal in wake) {
-                val shared = refreshGroups()
-                if (cloud.user.value == null) {
-                    listeners.values.forEach { it.cancel() }
-                    listeners.clear()
-                    shared.keys.forEach { setStatus(it, SyncStatus.SIGNED_OUT) }
-                    continue
-                }
-                (listeners.keys - shared.keys).forEach { listeners.remove(it)?.cancel() }
-                shared.values.forEach { info ->
-                    if (listeners[info.groupId]?.isActive != true) {
-                        listeners[info.groupId] = launch { listen(cloud, info) }
-                    }
-                }
-                val notForgotten = generateSequence { toForget.poll() }.toList()
-                    .filter { cloud.forget(it).isFailure }
-                toForget.addAll(notForgotten)
-                if (shared.values.map { send(cloud, it) }.contains(false) || notForgotten.isNotEmpty()) {
-                    launch {
-                        delay(RETRY_MS)
-                        notifyEdited()
-                    }
-                }
+        user.distinctUntilChangedBy { it?.id }.collectLatest { user ->
+            _status.value = emptyMap()
+            val session = openSession(user, listens = true)
+            if (session != null) {
+                follow(session)
+            } else {
+                _arriving.value = false
+                refreshGroups()
             }
         }
     }
 
-    private suspend fun listen(cloud: GroupCloud, info: SharedGroupInfo) {
-        cloud.changes(info.code, info.cursorMs)
-            // The retry that follows the failed send starts a new listener.
-            .catch {
-                setStatus(info.groupId, SyncStatus.OFFLINE)
-                delay(RETRY_MS)
+    private suspend fun follow(session: Session): Unit = coroutineScope {
+        val listeners = mutableMapOf<String, Job>()
+        fun <T> listen(to: String, changes: Flow<T>, use: suspend (T) -> Unit) {
+            if (listeners[to]?.isActive == true) return
+            listeners[to] = launch {
+                changes.catch {
+                    session.cut += to
+                    delay(RETRY_MS)
+                    notifyEdited()
+                }.collect { use(it) }
+            }
+        }
+        notifyEdited()
+        for (signal in wake) {
+            listen(GROUPS, session.store.groups()) {
+                session.known = it
                 notifyEdited()
             }
-            .collect { batch -> merge(info.groupId, batch) }
-    }
-
-    private suspend fun merge(groupId: String, batch: CloudBatch) {
-        if (batch.records.isEmpty()) return
-        if (engine.applySharedRecords(groupId, batch.records, batch.cursorMs).getOrDefault(false)) {
-            refreshGroups()
-            _incoming.tryEmit(Unit)
-        }
-    }
-
-    /** True once the server has everything from this phone. */
-    private suspend fun send(cloud: GroupCloud, info: SharedGroupInfo): Boolean {
-        val changes = engine.sharedChanges(info.groupId).getOrElse { return true }
-        if (changes.isNotEmpty()) {
-            setStatus(info.groupId, SyncStatus.SAVING)
-            val stored = cloud.push(info.code, changes).getOrElse {
-                setStatus(info.groupId, SyncStatus.OFFLINE)
-                return false
+            val isComplete = round(session)
+            val online = refreshGroups().filter { it.online }
+            (listeners.keys - online.map { it.groupId }.toSet() - GROUPS).forEach { listeners.remove(it)?.cancel() }
+            online.forEach { info ->
+                listen(info.groupId, session.store.changes(info.code, info.cursorMs)) { merge(session, info.groupId, it) }
             }
-            engine.markSharedPushed(info.groupId, stored)
+            if (!isComplete) {
+                launch {
+                    delay(RETRY_MS)
+                    notifyEdited()
+                }
+            }
         }
-        setStatus(info.groupId, SyncStatus.SAVED)
+    }
+
+    /** One exchange with the server. True once it has everything from this phone. */
+    private suspend fun round(session: Session): Boolean = rounds.withLock {
+        val groupsAreHere = session.known != null
+        val isComplete = adopt(session) && exchangeAll(session)
+        if (!isComplete || groupsAreHere) _arriving.value = false
+        isComplete
+    }
+
+    private suspend fun adopt(session: Session): Boolean {
+        if (session.isAdopted) return true
+        val request = UseAccountRequest(session.user.id, session.user.name, session.user.email)
+        change(session) { engine.useAccount(request) }.onSuccess { isNew ->
+            session.isAdopted = true
+            if (isNew) _incoming.tryEmit(Unit)
+        }
+        if (isFirstTime()) _arriving.value = true
+        return session.isAdopted
+    }
+
+    private suspend fun isFirstTime() = refreshGroups().firstOrNull { it.code == PERSONAL }?.cursorMs == 0L
+
+    private suspend fun exchangeAll(session: Session): Boolean {
+        val hasLeft = leaveDeleted(session)
+        val hasFollowed = followAccount(session)
+        // What the account already has comes first, or a new phone would overwrite it with nothing.
+        if (isFirstTime()) {
+            merge(session, PERSONAL, session.store.fetch(PERSONAL).getOrElse { return false })
+            if (isFirstTime()) return false
+        }
+        val shared = refreshGroups().map { it.groupId }.toSet()
+        engine.listGroups(includeArchived = true).getOrDefault(emptyList()).map { it.group.id }.filter { it !in shared }
+            .forEach { id -> change(session) { engine.shareGroup(id, null) } }
+        val hasSent = refreshGroups().map { exchange(session, it) }.all { it }
+        refreshGroups()
+        return hasLeft && hasFollowed && hasSent
+    }
+
+    private suspend fun leaveDeleted(session: Session): Boolean =
+        engine.listGroupsToLeave().getOrDefault(emptyList()).map { code ->
+            session.store.leave(code).onSuccess {
+                session.known = session.known?.minus(code)
+                change(session) { engine.markGroupLeft(code) }
+            }.isSuccess
+        }.all { it }
+
+    /** Another device may have added or deleted groups. */
+    private suspend fun followAccount(session: Session): Boolean {
+        val known = session.known ?: return true
+        val here = refreshGroups()
+        here.filter { it.code != PERSONAL && it.online && it.code !in known }.forEach { info ->
+            change(session) { engine.dropSharedGroup(info.groupId) }.onSuccess { _incoming.tryEmit(Unit) }
+        }
+        return (known - here.map { it.code }.toSet() - session.unusable)
+            .map { (code, member) -> bringBack(session, code, member) }.all { it }
+    }
+
+    private suspend fun bringBack(session: Session, code: String, member: String): Boolean {
+        val store = session.store
+        var batch = store.fetch(code)
+        if (batch.exceptionOrNull() is NotAllowedException) {
+            val opened = store.open(code, member, old = true)
+            batch = if (opened.isSuccess) store.fetch(code) else Result.failure(opened.exceptionOrNull()!!)
+        }
+        val (records, cursorMs) = batch.getOrElse { problem ->
+            return problem is NotAllowedException && store.leave(code).isSuccess
+        }
+        change(session) {
+            engine.joinSharedGroup(JoinSharedGroupRequest(code, records, memberId = member, cursorMs = cursorMs))
+                .onSuccess { engine.markGroupOnline(it.id) }
+        }.fold(onSuccess = { _incoming.tryEmit(Unit) }, onFailure = { session.unusable += code })
         return true
     }
 
-    private fun setStatus(groupId: String, status: SyncStatus) = _status.update { it + (groupId to status) }
-
-    private suspend fun refreshGroups(): Map<String, SharedGroupInfo> {
-        val shared = engine.listSharedGroups().getOrDefault(emptyList()).associateBy { it.groupId }
-        _groups.value = shared
-        return shared
+    private suspend fun merge(session: Session, groupId: String, batch: CloudBatch) {
+        if (batch.records.isEmpty() && groupId != PERSONAL) return
+        change(session) { engine.applySharedRecords(groupId, batch.records, batch.cursorMs) }.onSuccess { hasChanged ->
+            refreshGroups()
+            if (hasChanged) _incoming.tryEmit(Unit)
+        }
     }
 
-    /** One exchange with the server, for when the app is in the background. False means try again later. */
+    /** True once the server has everything of this group from this phone. */
+    private suspend fun exchange(session: Session, info: SharedGroupInfo): Boolean {
+        val problem = send(session, info).exceptionOrNull()
+        if (problem == null) {
+            setStatus(info.groupId, SyncStatus.SAVED)
+            return true
+        }
+        val isOut = problem is NotAllowedException && info.code != PERSONAL && session.store.isIn(info.code).getOrNull() == false
+        if (!isOut) {
+            setStatus(info.groupId, SyncStatus.OFFLINE)
+            return false
+        }
+        val name = engine.getGroupDetail(info.groupId).getOrNull()?.group?.name
+        change(session) { engine.dropSharedGroup(info.groupId) }.onSuccess {
+            _incoming.tryEmit(Unit)
+            name?.let { _removedFrom.tryEmit(it) }
+        }
+        session.store.leave(info.code)
+        return true
+    }
+
+    private suspend fun send(session: Session, info: SharedGroupInfo): Result<Unit> {
+        val store = session.store
+        if (!info.online) {
+            store.open(info.code, info.selfMemberId, old = info.cursorMs > 0L).onFailure { return Result.failure(it) }
+            change(session) { engine.markGroupOnline(info.groupId) }
+            session.known = session.known?.plus(info.code to info.selfMemberId)
+        }
+        if (info.groupId in session.cut) {
+            val isIn = info.code == PERSONAL || store.isIn(info.code).getOrElse { return Result.failure(it) }
+            if (!isIn) return Result.failure(NotAllowedException())
+            session.cut -= info.groupId
+        }
+        if (!session.listens) {
+            merge(session, info.groupId, store.fetch(info.code, info.cursorMs).getOrElse { return Result.failure(it) })
+        }
+        // Nothing to send for a group that was deleted a moment ago.
+        val changes = change(session) { engine.sharedChanges(info.groupId) }.getOrElse { return Result.success(Unit) }
+        if (changes.isEmpty()) return Result.success(Unit)
+        setStatus(info.groupId, SyncStatus.SAVING)
+        changes.filter { it.isRemovedMember() }.forEach { record ->
+            store.shutOut(info.code, record.id.removePrefix("member:")).onFailure { return Result.failure(it) }
+        }
+        return store.push(info.code, changes).map { stored ->
+            change(session) { engine.markSharedPushed(info.groupId, stored) }
+        }
+    }
+
+    private fun SharedRecord.isRemovedMember(): Boolean =
+        kind == SharedRecordKind.MEMBER && Json.parseToJsonElement(body).jsonObject["removed"]?.jsonPrimitive?.booleanOrNull == true
+
+    private fun setStatus(groupId: String, status: SyncStatus) = _status.update { it + (groupId to status) }
+
+    /** All of it, [PERSONAL] too. */
+    private suspend fun refreshGroups(): List<SharedGroupInfo> {
+        val all = engine.listSharedGroups().getOrDefault(emptyList())
+        _groups.value = all.filter { it.code != PERSONAL }.associateBy { it.groupId }
+        return all
+    }
+
+    /** One exchange in both directions, for when the app is in the background. False means try again later. */
     suspend fun syncOnce(): Boolean {
-        val cloud = cloud ?: return true
-        if (cloud.user.value == null) return true
-        return refreshGroups().values.map { info ->
-            val fetched = cloud.fetch(info.code).getOrNull()
-            if (fetched != null) merge(info.groupId, fetched)
-            fetched != null && send(cloud, info)
-        }.all { it }
+        val session = openSession() ?: return true
+        return askAndSend(session)
+    }
+
+    private suspend fun askAndSend(session: Session): Boolean {
+        session.known = withTimeoutOrNull(ANSWER_MS) { session.store.groups().catch { }.firstOrNull() }
+        return round(session) && session.known != null
     }
 
     /**
-     * Signs in and brings back the groups this account is already in. Returns how many came back, or
-     * null when the user changed their mind.
+     * Signs in, and fetches what the account has. Returns how many groups there are, or null when the
+     * user changed their mind.
      */
     suspend fun signIn(activity: Activity): Result<Int?> {
         val cloud = cloud ?: return notSetUp()
         val user = cloud.signIn(activity).getOrElse { return Result.failure(it) } ?: return Result.success(null)
-        engine.getProfile().onSuccess { me ->
-            // Fill in what is missing, but keep a name the user chose.
-            engine.updateProfile(
-                UpdateProfileRequest(
-                    name = user.name?.takeIf { it.isNotBlank() && me.needsName() },
-                    email = user.email?.takeIf { me.email.isNullOrBlank() },
-                ),
-            )
+        return withContext(NonCancellable) {
+            _arriving.value = true
+            askAndSend(openSession(user)!!)
+            notifyEdited()
+            Result.success(_groups.value.size)
         }
-        refreshGroups().values.forEach { cloud.remember(RememberedGroup(it.code, it.selfMemberId)) }
-        val back = cloud.remembered().getOrElse { return Result.failure(it) }.count { restore(cloud, it) }
-        notifyEdited()
-        return Result.success(back)
     }
 
-    private suspend fun restore(cloud: GroupCloud, group: RememberedGroup): Boolean {
-        if (_groups.value.values.any { it.code == group.code }) return false
-        val batch = cloud.fetch(group.code).getOrNull() ?: return false
-        val request = JoinSharedGroupRequest(
-            code = group.code,
-            records = batch.records,
-            memberId = group.memberId,
-            cursorMs = batch.cursorMs,
-        )
-        return engine.joinSharedGroup(request).isSuccess.also { refreshGroups() }
-    }
+    /** True while something on this phone is not online yet, and would be lost by signing out. */
+    suspend fun hasUnsaved(): Boolean =
+        engine.listGroupsToLeave().getOrDefault(emptyList()).isNotEmpty() ||
+            refreshGroups().any { !it.online || engine.sharedChanges(it.groupId).getOrDefault(emptyList()).isNotEmpty() }
 
-    suspend fun signOut() {
-        cloud?.signOut()
+    /** Empties this phone. The account keeps what is online. */
+    suspend fun signOut(): Result<Unit> = withContext(NonCancellable) {
+        accountChanges.withLock {
+            cloud?.signOut()
+            engine.signOut()
+        }.onSuccess {
+            _status.value = emptyMap()
+            refreshGroups()
+        }
     }
 
     /**
-     * Puts a group online and returns the code that lets others in. Like the other changes below, it
-     * runs to the end even if the screen that asked is closed meanwhile.
+     * The code for a link that lets others in: the current one, or a new one if there is none. Like the
+     * other changes below, it runs to the end even if the screen that asked is closed meanwhile.
      */
-    suspend fun share(groupId: String, yourName: String?): Result<String> = withContext(NonCancellable) {
-        val cloud = cloud ?: return@withContext notSetUp()
-        val info = engine.shareGroup(groupId, yourName).getOrElse { return@withContext Result.failure(it) }
-        val sent = engine.sharedChanges(groupId).mapCatching { changes -> cloud.push(info.code, changes).getOrThrow() }
-        sent.fold(
-            onSuccess = {
-                engine.markSharedPushed(groupId, it)
-                cloud.remember(RememberedGroup(info.code, info.selfMemberId))
-                refreshGroups()
-                notifyEdited()
-                Result.success(info.code)
-            },
-            // A code that leads nowhere would only confuse people, so do not leave it half shared.
-            onFailure = {
-                engine.stopSharing(groupId)
-                Result.failure(it)
-            },
+    suspend fun invite(groupId: String): Result<String> = withContext(NonCancellable) {
+        val session = openSession() ?: return@withContext Result.failure(IOException("Sign in with Google first."))
+        if (_groups.value[groupId]?.online != true) round(session)
+        val info = _groups.value[groupId]?.takeIf { it.online }
+            ?: return@withContext Result.failure(IOException("No connection. Check your internet and try again."))
+        val current = session.store.invite(info.code).getOrElse { return@withContext Result.failure(it) }
+        if (current != null) return@withContext Result.success(current)
+        engine.newCode().fold(
+            onSuccess = { code -> session.store.setInvite(info.code, code).map { code } },
+            onFailure = { Result.failure(it) },
         )
     }
 
-    /** Looks up the group whose code is somewhere in [text]. Null when there is no code in it. */
+    /** From now on the link lets nobody in. Whoever is in the group already stays. */
+    suspend fun cancelInvite(groupId: String): Result<Unit> = withContext(NonCancellable) {
+        val info = _groups.value[groupId] ?: return@withContext Result.success(Unit)
+        openSession()?.store?.setInvite(info.code, null) ?: notSetUp()
+    }
+
+    /** Looks up the group whose link or code is somewhere in [text]. Null when there is none in it. */
     suspend fun find(text: String): Result<FoundGroup>? {
-        val cloud = cloud ?: return notSetUp()
-        val code = engine.findShareCode(text).getOrNull() ?: return null
-        return cloud.fetch(code).mapCatching { batch ->
+        val store = openSession()?.store ?: return notSetUp()
+        val invite = engine.findShareCode(text).getOrNull() ?: return null
+        val code = store.enter(invite).getOrElse { return Result.failure(it) }
+            ?: return Result.failure(IOException("This link does not work any more. Ask for a new one."))
+        return store.fetch(code).mapCatching { batch ->
             FoundGroup(code, engine.previewSharedGroup(batch.records).getOrThrow(), batch)
         }
     }
 
     suspend fun join(found: FoundGroup, memberId: String?, yourName: String?): Result<Group> = withContext(NonCancellable) {
-        engine.joinSharedGroup(
-            JoinSharedGroupRequest(
-                code = found.code,
-                records = found.batch.records,
-                memberId = memberId,
-                yourName = yourName,
-                cursorMs = found.batch.cursorMs,
-            ),
-        ).onSuccess { group ->
-            refreshGroups()[group.id]?.let { cloud?.remember(RememberedGroup(it.code, it.selfMemberId)) }
-            notifyEdited()
-        }
-    }
-
-    /** Leaves the group as it is on this phone and on everyone else's, but no longer connected. */
-    suspend fun stopSharing(groupId: String): Result<Unit> = withContext(NonCancellable) {
-        val info = _groups.value[groupId]
-        engine.stopSharing(groupId).map {
-            info?.let { toForget.add(it.code) }
+        val request = JoinSharedGroupRequest(
+            code = found.code,
+            records = found.batch.records,
+            memberId = memberId,
+            yourName = yourName,
+            cursorMs = found.batch.cursorMs,
+        )
+        engine.joinSharedGroup(request).onSuccess {
             refreshGroups()
             notifyEdited()
         }
-    }
-
-    /** Call when a group is deleted from this phone, so that it does not come back at the next sign-in. */
-    fun onGroupDeleted(groupId: String) {
-        _groups.value[groupId]?.let { toForget.add(it.code) }
-        notifyEdited()
     }
 
     private fun <T> notSetUp(): Result<T> =
@@ -261,5 +407,11 @@ class GroupSync(private val engine: SplitwiseEngine, private val cloud: GroupClo
 
     private companion object {
         const val RETRY_MS = 15_000L
+
+        /** How long to wait for the server to say which groups the account is in. */
+        const val ANSWER_MS = 20_000L
+
+        /** Among the listeners, the one for the list of groups. */
+        const val GROUPS = "groups"
     }
 }

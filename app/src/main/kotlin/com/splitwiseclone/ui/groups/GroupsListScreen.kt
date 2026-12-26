@@ -63,6 +63,8 @@ import com.splitwiseclone.ui.components.balanceColor
 import com.splitwiseclone.ui.components.cardItems
 import com.splitwiseclone.ui.expenses.nameOf
 import com.splitwiseclone.ui.plan.RecurringRow
+import com.splitwiseclone.ui.share.rememberSignIn
+import com.splitwiseclone.ui.share.signedInMessage
 import com.splitwiseclone.ui.theme.tabular
 
 private const val BILLS_SHOWN = 3
@@ -89,6 +91,12 @@ fun GroupsListScreen(
     val state by vm.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var showCreateDialog by remember { mutableStateOf(false) }
+    val user by container.sync.user.collectAsStateWithLifecycle()
+    val isArriving by container.sync.arriving.collectAsStateWithLifecycle()
+    val signIn = rememberSignIn(container.sync) { groups, error ->
+        if (groups != null) onDataChanged()
+        (error ?: groups?.let(::signedInMessage))?.let(vm::showStatus)
+    }
 
     LaunchedEffect(refreshVersion) {
         if (refreshVersion > 0) vm.refresh(showLoading = false)
@@ -136,9 +144,22 @@ fun GroupsListScreen(
                 }
 
                 if (state.isLoading) return@LazyColumn
+                if (state.isBrandNew && isArriving) {
+                    item(key = "arriving") {
+                        Text(
+                            text = "Getting your groups",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 4.dp, top = 12.dp),
+                        )
+                    }
+                    return@LazyColumn
+                }
                 if (state.isBrandNew) {
                     item(key = "welcome") {
                         GettingStarted(
+                            onSignIn = signIn.takeIf { container.sync.available && user == null },
+                            isSignedIn = user != null,
                             onAddFriend = onOpenFriends,
                             onCreateGroup = { showCreateDialog = true },
                             onJoinGroup = onJoinGroup.takeIf { container.sync.available },
@@ -212,7 +233,7 @@ fun GroupsListScreen(
                     }
                 }
             }
-            if (state.isLoading || state.isBusy) BusyIndicator(blocking = state.isBusy)
+            if (state.isLoading || state.isBusy || isArriving) BusyIndicator(blocking = state.isBusy)
         }
     }
 

@@ -844,6 +844,9 @@ pub struct AppState {
     /// The account all of this belongs to. Absent while nobody is signed in.
     #[serde(default)]
     pub account_id: Option<String>,
+    /// Codes of groups deleted here that the account has not left yet.
+    #[serde(default)]
+    pub leaving: BTreeSet<String>,
 }
 
 /// A group kept in step with other phones, or what is yours alone kept in step with your other devices.
@@ -1340,6 +1343,11 @@ pub struct UseAccountRequest {
     pub email: Option<String>,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+pub struct GroupCodeRequest {
+    pub code: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct NewCodeResponse {
     pub code: String,
@@ -1493,6 +1501,9 @@ pub enum EngineCommand {
     MarkGroupOnline(SharedGroupRequest),
     /// Takes a group off this device without touching it anywhere else.
     DropSharedGroup(SharedGroupRequest),
+    /// Codes of groups deleted here that the account still has to leave.
+    ListGroupsToLeave,
+    MarkGroupLeft(GroupCodeRequest),
     ListSharedGroups,
     SharedChanges(SharedGroupRequest),
     MarkSharedPushed(MarkSharedPushedRequest),

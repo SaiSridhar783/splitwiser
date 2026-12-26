@@ -43,6 +43,11 @@ impl Server {
     /// What the apps do, in the same order. True when anything moved.
     fn sync(&mut self, device: &mut SplitwiseService, account: &str) -> bool {
         let mut moved = false;
+        for code in list(call(device, "list_groups_to_leave", Value::Null)) {
+            self.groups.entry(account.to_string()).or_default().remove(&text(&code));
+            call(device, "mark_group_left", json!({ "code": code }));
+            moved = true;
+        }
         // Groups that were added or removed on another device.
         let mine = self.groups.entry(account.to_string()).or_default().clone();
         for info in list(call(device, "list_shared_groups", Value::Null)) {
@@ -288,10 +293,7 @@ fn removals_reach_the_other_device() {
     server.settle(&mut [(&mut phone, "asha"), (&mut laptop, "asha")]);
 
     // Deleting the group takes it out of the account.
-    let code = list(call(&mut phone, "list_shared_groups", Value::Null)).iter()
-        .find(|i| i["group_id"] == goa["group"]["id"]).map(|i| text(&i["code"])).expect("code");
     call(&mut phone, "delete_group", json!({ "id": goa["group"]["id"] }));
-    server.groups.get_mut("asha").expect("asha").remove(&code);
     server.settle(&mut [(&mut laptop, "asha"), (&mut phone, "asha")]);
     assert_eq!(looks_like(&mut laptop), looks_like(&mut phone));
     let seen = looks_like(&mut laptop);
@@ -346,6 +348,63 @@ fn an_expense_can_move_to_another_group() {
     };
     assert_eq!((owes(&mut asha, &goa), owes(&mut asha, &flat)), (0, 40_000));
     assert_eq!((owes(&mut other, &goa), owes(&mut other, &flat)), (0, -40_000));
+}
+
+#[test]
+fn coming_back_to_a_deleted_group_does_not_lose_or_double_anything() {
+    let mut server = Server::default();
+    let mut phone = server.signed_in("asha");
+    let rahul = friend(&mut phone, "Rahul");
+    let goa = group(&mut phone, "Goa", &["u_self", &rahul]);
+    spend(&mut phone, Some(&goa), "Dinner", 80_000, &rahul);
+    call(&mut phone, "record_settlement", json!({
+        "group_id": goa, "from_user_id": rahul, "to_user_id": "u_self",
+        "amount_minor": 40_000, "currency": "INR", "payment_method": "upi", "date": "2026-12-22"
+    }));
+    server.settle(&mut [(&mut phone, "asha")]);
+    let mut laptop = server.signed_in("asha");
+    server.settle(&mut [(&mut phone, "asha"), (&mut laptop, "asha")]);
+    let (code, me) = server.groups["asha"].iter().next().map(|(code, me)| (code.clone(), me.clone())).expect("a group");
+
+    call(&mut phone, "delete_group", json!({ "id": goa }));
+    server.settle(&mut [(&mut phone, "asha"), (&mut laptop, "asha")]);
+    assert!(list(call(&mut laptop, "list_groups", json!({}))).is_empty());
+    assert_eq!(looks_like(&mut laptop), looks_like(&mut phone));
+
+    // Somebody sends them the link again, and there is something new in the group.
+    server.groups.get_mut("asha").expect("asha").insert(code, me);
+    server.settle(&mut [(&mut phone, "asha"), (&mut laptop, "asha")]);
+    let mut tablet = server.signed_in("asha");
+    server.settle(&mut [(&mut phone, "asha"), (&mut laptop, "asha"), (&mut tablet, "asha")]);
+    for device in [&mut phone, &mut laptop, &mut tablet] {
+        let detail = call(device, "get_group_detail", json!({ "id": goa }));
+        assert_eq!((list(detail["expenses"].clone()).len(), list(detail["settlements"].clone()).len()), (1, 1));
+        assert_eq!(list(call(device, "list_expenses", json!({ "include_deleted": true }))).len(), 1);
+        assert_eq!(list(call(device, "list_settlements", json!({}))).len(), 1);
+    }
+}
+
+#[test]
+fn a_backup_goes_to_whoever_signs_in_next() {
+    let mut server = Server::default();
+    let mut phone = filled(&mut server);
+    server.settle(&mut [(&mut phone, "asha")]);
+    let backup = call(&mut phone, "export_backup_json", Value::Null)["content"].clone();
+    let mut other = SplitwiseService::in_memory(None).expect("engine");
+    call(&mut other, "import_backup_json", json!({ "json_content": backup }));
+    server.sign_in(&mut other, "zoe");
+    server.settle(&mut [(&mut other, "zoe"), (&mut phone, "asha")]);
+    let seen = looks_like(&mut other).to_string();
+    assert!(seen.contains("Taxi") && !seen.contains("Goa"), "her own things, but not a group she is not in");
+
+    // And back into the account it came from, nothing is there twice.
+    let before = looks_like(&mut phone);
+    let mut again = SplitwiseService::in_memory(None).expect("engine");
+    call(&mut again, "import_backup_json", json!({ "json_content": backup }));
+    server.sign_in(&mut again, "asha");
+    server.settle(&mut [(&mut again, "asha"), (&mut phone, "asha")]);
+    assert_eq!(looks_like(&mut again), before);
+    assert_eq!(looks_like(&mut phone), before);
 }
 
 /// Two devices of one account and a friend, all working offline and syncing now and then.

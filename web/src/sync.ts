@@ -29,10 +29,10 @@ export interface Cloud {
   open(code: string, member: string, old: boolean): Promise<void>;
   isIn(code: string): Promise<boolean>;
   leave(code: string): Promise<void>;
-  /** Ends a member's access, and that of the current link, which they may still have. */
+  /** Ends a member's access. If they had joined, the current link stops working too, as they may still have it. */
   shutOut(code: string, member: string): Promise<void>;
   invite(code: string): Promise<string | null>;
-  /** Replaces the group's invite. The one before stops working. */
+  /** Replaces the group's invite. The one before stops working, also for whoever opened it but has not joined. */
   setInvite(code: string, invite: string | null): Promise<void>;
   /** Uses an invite. Returns the group's code, or null if the invite does not work. */
   enter(invite: string): Promise<string | null>;
@@ -73,7 +73,6 @@ const setStatus = (group: string, status: SyncStatus) => {
 };
 
 const RETRY_MS = 15_000;
-const FORGET = "splitwiser.forget";
 /** Among the listeners, the one for the list of groups. */
 const GROUPS = "groups";
 
@@ -81,6 +80,8 @@ let cloud: Cloud | null = null;
 /** The account's groups as the server last told us, or null when it has not yet. */
 let known: Map<string, string> | null = null;
 const listeners = new Map<string, () => void>();
+/** Groups that stopped sending changes. That happens to people who are taken out. */
+const cut = new Set<string>();
 /** Groups that cannot be opened here, so as not to try again and again. */
 const unusable = new Set<string>();
 let syncing: Promise<void> | null = null;
@@ -91,6 +92,7 @@ let retry: ReturnType<typeof setTimeout> | undefined;
 export function connect(next: Cloud | null, user: Account | null) {
   listeners.forEach((stop) => stop());
   listeners.clear();
+  cut.clear();
   unusable.clear();
   clearTimeout(retry);
   cloud = next;
@@ -158,11 +160,11 @@ async function round() {
       void syncNow();
     }, lost(GROUPS)));
   }
-  for (const code of toForget()) {
+  for (const code of toLeave()) {
     if (!(await attempt(async () => {
       await server.leave(code);
       known?.delete(code);
-      localStorage.setItem(FORGET, JSON.stringify(toForget().filter((other) => other !== code)));
+      if (server === cloud) run("mark_group_left", { code });
     }))) return;
   }
   const groupsAreHere = known !== null;
@@ -200,7 +202,7 @@ async function followAccount(server: Cloud) {
     if (info.code !== PERSONAL && info.online && !groups.has(info.code)) run("drop_shared_group", { group_id: info.group_id });
   }
   for (const [code, member] of groups) {
-    if (!here.has(code) && !unusable.has(code) && !toForget().includes(code)) await bringBack(server, code, member);
+    if (!here.has(code) && !unusable.has(code)) await bringBack(server, code, member);
   }
 }
 
@@ -229,6 +231,7 @@ async function bringBack(server: Cloud, code: string, member: string) {
 
 const lost = (listener: string) => () => {
   listeners.delete(listener);
+  cut.add(listener);
   retryLater();
 };
 
@@ -245,6 +248,11 @@ async function exchange(server: Cloud, { group_id, code, self_member_id, cursor_
       await server.open(code, self_member_id, cursor_ms > 0);
       if (server !== cloud) return false;
       run("mark_group_online", { group_id });
+      known?.set(code, self_member_id);
+    }
+    if (cut.has(group_id)) {
+      if (code !== PERSONAL && !(await server.isIn(code))) throw new NotAllowed();
+      cut.delete(group_id);
     }
     if (!listeners.has(group_id)) {
       listeners.set(group_id, server.listen(code, cursor_ms, (batch) => merge(group_id, batch), lost(group_id)));
@@ -321,24 +329,16 @@ export function joinGroup(found: Found, member_id: string | null, your_name: str
   return group;
 }
 
-const toForget = (): string[] => JSON.parse(localStorage.getItem(FORGET) ?? "[]");
-
-/** Runs something that deletes a group here, and takes it out of the account too. */
-export function groupDeleted(group_id: string, action: () => void) {
-  const code = sharedGroups.peek().get(group_id)?.code;
-  action();
-  if (code) localStorage.setItem(FORGET, JSON.stringify([...toForget(), code]));
-  void syncNow();
-}
+/** Groups that were deleted here, and that the account still has to leave. */
+const toLeave = () => run<string[]>("list_groups_to_leave");
 
 /** True while something on this device is not online yet, and would be lost by signing out. */
 export const unsaved = () =>
-  toForget().length > 0 ||
+  toLeave().length > 0 ||
   everything().some((info) => !info.online || run<SharedRecord[]>("shared_changes", { group_id: info.group_id }).length > 0);
 
 /** Empties this device. The account keeps what is online. */
 export function forgetDevice() {
   connect(null, null);
   run("sign_out");
-  localStorage.removeItem(FORGET);
 }

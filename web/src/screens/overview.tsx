@@ -86,7 +86,7 @@ export function Welcome({ onCreateGroup, onLoadSample }: { onCreateGroup: () => 
       <Card>
         {sharingAvailable && !account.value && (
           <Row
-            title={busy ? "One moment" : "Sign in with Google"} subtitle="Brings back your groups, or saves new ones"
+            title={busy ? "One moment" : "Sign in with Google"} subtitle="Brings your groups to this device"
             onClick={() => attempt(signIn)} leading={<Tile icon="account_circle" />} trailing={<Chevron />}
           />
         )}
@@ -106,7 +106,7 @@ export function Welcome({ onCreateGroup, onLoadSample }: { onCreateGroup: () => 
         )}
         {!account.value && (
           <Row
-            title="Look around with sample data" subtitle="It goes away when you sign in" onClick={onLoadSample}
+            title="Try it with sample data" subtitle="It goes away when you sign in" onClick={onLoadSample}
             leading={<Tile icon="science" />} trailing={<Chevron />}
           />
         )}

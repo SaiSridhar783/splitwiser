@@ -3,7 +3,7 @@ import { Engine } from "../engine/splitwise_wasm.js";
 import { run, version } from "../src/engine.ts";
 import { inviteMessage } from "../src/invite.ts";
 import {
-  account, arrived, cancelInvite, type Cloud, codeIn, connect, findGroup, forgetDevice, groupDeleted, inviteTo, joinGroup, PERSONAL,
+  account, arrived, cancelInvite, type Cloud, codeIn, connect, findGroup, forgetDevice, inviteTo, joinGroup, PERSONAL,
   removedFrom, sharedGroups, syncNow, syncStatus, unsaved,
 } from "../src/sync.ts";
 import type { Balances, Expense, Group, GroupDetail, GroupSummary, SharedGroupInfo, SharedRecord, User } from "../src/types.ts";
@@ -191,6 +191,9 @@ test("a cancelled link lets nobody in, a new one does, and whoever joined stays"
   expect(next).not.toBe(old);
   expect(await server.as("max").enter(old)).toBeNull();
   expect(await server.as("max").enter(next)).toBe(codeOf(trip.id));
+  expect(server.peopleIn(codeOf(trip.id))).toContain("max");
+  await cancelInvite(trip.id);
+  expect(server.peopleIn(codeOf(trip.id))).toEqual(["asha", "rohan"]);
 
   phone.run("add_expense", cost(trip.id, "u_self", 1_000, ["u_self"]));
   await phone.sync();
@@ -210,6 +213,13 @@ test("somebody who is taken out loses access, and so does their link", async () 
   expect(await server.as("rohan").enter(link)).toBeNull();
 });
 
+test("taking out someone who never joined leaves the link alone", async () => {
+  const link = await inviteTo(trip.id);
+  run("remove_group_member", { group_id: trip.id, user_id: rohan() });
+  await settle();
+  expect(await inviteTo(trip.id)).toBe(link);
+});
+
 test("being taken out of a group removes it from this browser", async () => {
   const phone = new Phone(server, "rohan", "Rohan");
   const flat = phone.run<Group>("create_group", { name: "Flat", group_type: "home", member_ids: [phone.run<User>("add_friend", { name: "Asha" }).id] });
@@ -223,7 +233,6 @@ test("being taken out of a group removes it from this browser", async () => {
   expect(groupNames()).toEqual(["Flat", "Goa"]);
 
   await server.as("rohan").shutOut(code, member);
-  run("add_expense", cost(flat.id, "u_self", 1_000, ["u_self"]));
   await settle();
   expect(groupNames()).toEqual(["Goa"]);
   expect(removedFrom.value).toBe("Flat");
@@ -234,7 +243,7 @@ test("a deleted group does not come back, even when deleted offline", async () =
   await settle();
   expect(server.groupsOf("asha")).toEqual([codeOf(trip.id)]);
   server.goOffline();
-  groupDeleted(trip.id, () => run("delete_group", { id: trip.id }));
+  run("delete_group", { id: trip.id });
   await settle();
   expect(unsaved()).toBe(true);
   server.offline = false;

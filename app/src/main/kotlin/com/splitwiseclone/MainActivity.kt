@@ -50,7 +50,7 @@ class MainActivity : AppCompatActivity() {
         super.onStop()
         // An edit made just before leaving may not have been sent yet.
         val sync = (application as SplitwiseApp).container.sync
-        if (sync.groups.value.isNotEmpty()) SyncWorker.schedule(this)
+        if (sync.user.value != null) SyncWorker.schedule(this)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

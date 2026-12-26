@@ -7,8 +7,13 @@ import {
   setDoc, updateDoc, writeBatch,
 } from "firebase/firestore";
 import { storeOf } from "../src/store.ts";
-import { type Cloud, NotAllowed, PERSONAL } from "../src/sync.ts";
-import type { SharedRecord } from "../src/types.ts";
+import { run } from "../src/engine.ts";
+import {
+  arrived, cancelInvite, type Cloud, connect, findGroup, forgetDevice, inviteTo, joinGroup, NotAllowed, PERSONAL,
+  sharedGroups, syncNow, unsaved,
+} from "../src/sync.ts";
+import type { Group, GroupDetail, GroupSummary, SharedRecord, User } from "../src/types.ts";
+import { freshEngine } from "./browser.ts";
 
 async function person(name: string, anonymous = false) {
   const app = initializeApp({ projectId: "demo-splitwiser", apiKey: "none" }, name);
@@ -64,11 +69,26 @@ test("a cancelled or replaced link does not work, and whoever is in stays in", a
   const [first, second] = [newCode(), newCode()];
   await asha.cloud.setInvite(code, first);
   await rohan.cloud.enter(first);
+  await rohan.cloud.open(code, "u_rohan", false);
   await asha.cloud.setInvite(code, second);
   expect(await zoe.cloud.enter(first)).toBeNull();
   await asha.cloud.setInvite(code, null);
   expect(await zoe.cloud.enter(second)).toBeNull();
   await refused(setDoc(doc(zoe.db, "groups", code, "people", zoe.uid), { invite: second }));
+  expect((await rohan.cloud.fetch(code)).records).toHaveLength(1);
+});
+
+test("whoever opened a link without joining goes when it is cancelled", async () => {
+  const link = newCode();
+  await asha.cloud.setInvite(code, link);
+  await rohan.cloud.enter(link);
+  await rohan.cloud.open(code, "u_rohan", false);
+  await zoe.cloud.enter(link);
+  expect((await zoe.cloud.fetch(code)).records).toHaveLength(1);
+  await asha.cloud.shutOut(code, "u_who_never_joined");
+  expect(await asha.cloud.invite(code)).toBe(link);
+  await asha.cloud.setInvite(code, null);
+  await refused(zoe.cloud.fetch(code));
   expect((await rohan.cloud.fetch(code)).records).toHaveLength(1);
 });
 
@@ -175,3 +195,68 @@ test("nobody can make up a group in someone else's name", async () => {
   batch.set(doc(zoe.db, "groups", other, "people", zoe.uid), { member: "u_zoe" });
   await refused(batch.commit());
 });
+
+test("the website goes from account to account, with everything going through the real server", async () => {
+  const until = async (what: string, done: () => boolean) => {
+    for (let i = 0; !done(); i++) {
+      if (i === 100) throw new Error(`never happened: ${what}`);
+      await Bun.sleep(50);
+    }
+  };
+  const signIn = async (person: Person, name: string) => {
+    connect(person.cloud, { id: person.uid, name, email: null });
+    return arrived();
+  };
+  const leave = async () => {
+    await until("everything saved", () => !unsaved());
+    forgetDevice();
+    expect(run<GroupSummary[]>("list_groups", {})).toEqual([]);
+  };
+  const names = () => run<GroupSummary[]>("list_groups", {}).map(({ group }) => group.name);
+
+  await freshEngine();
+  await signIn(asha, "Asha");
+  const friend = run<User>("add_friend", { name: "Rohan" });
+  const spend = (group_id: string | null, minor: number, people: string[]) =>
+    run("add_expense", {
+      group_id, description: "Dinner", total_minor: minor, currency: "INR", category: "dining", date: "2026-12-26",
+      payers: [{ user_id: "u_self", paid_minor: minor }], split_input: { mode: "equal", participant_ids: people },
+    });
+  const goa = run<Group>("create_group", { name: "Goa", group_type: "trip", member_ids: [friend.id] });
+  spend(goa.id, 10_000, ["u_self", friend.id]);
+  spend(null, 5_000, ["u_self", friend.id]);
+  const link = await inviteTo(goa.id);
+  await leave();
+
+  await signIn(rohan, "Rohan");
+  expect(names()).not.toContain("Goa");
+  const found = await findGroup(link);
+  expect(found.preview.suggested_member_id).toBe(friend.id);
+  joinGroup(found, friend.id, null);
+  spend(goa.id, 4_000, ["u_self", found.preview.members.find((member) => member.id !== friend.id)!.id]);
+  await syncNow();
+  await leave();
+
+  await signIn(asha, "Asha");
+  expect(names()).toContain("Goa");
+  const detail = run<GroupDetail>("get_group_detail", { id: goa.id });
+  expect(detail.expenses).toHaveLength(2);
+  expect(detail.member_balances.find((balance) => balance.user_id === "u_self")?.net_minor).toBe(3_000);
+  expect(run<User[]>("list_friends").length).toBeGreaterThan(0);
+  await cancelInvite(goa.id);
+  expect(await zoe.cloud.enter(link)).toBeNull();
+  // Settled, so Rohan can be taken out.
+  run("record_settlement", {
+    group_id: goa.id, from_user_id: friend.id, to_user_id: "u_self", amount_minor: 3_000, currency: "INR", payment_method: "upi",
+    date: "2026-12-26",
+  });
+  run("remove_group_member", { group_id: goa.id, user_id: friend.id });
+  const { code } = sharedGroups.value.get(goa.id)!;
+  await leave();
+
+  await signIn(rohan, "Rohan");
+  expect(names()).not.toContain("Goa");
+  expect(await rohan.cloud.isIn(code)).toBe(false);
+  await leave();
+  connect(null, null);
+}, 30_000);

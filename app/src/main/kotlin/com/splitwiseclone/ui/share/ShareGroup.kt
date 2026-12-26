@@ -6,7 +6,6 @@ import android.content.ContextWrapper
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.CloudDone
@@ -21,6 +20,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -28,21 +28,18 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.splitwiseclone.AppContainer
 import com.splitwiseclone.BuildConfig
 import com.splitwiseclone.bridge.Group
-import com.splitwiseclone.bridge.User
 import com.splitwiseclone.cloud.GroupSync
 import com.splitwiseclone.cloud.SyncStatus
-import com.splitwiseclone.cloud.needsName
-import com.splitwiseclone.ui.components.AppTextField
 import com.splitwiseclone.ui.components.ErrorBanner
 import com.splitwiseclone.ui.components.IconTile
 import com.splitwiseclone.ui.components.ListCard
@@ -58,9 +55,9 @@ private fun Context.findActivity(): Activity? = when (this) {
     else -> null
 }
 
-/** Signing in needs a screen to appear on. [onResult] gets how many groups came back, or an error to show. */
+/** Signing in needs a screen to appear on. [onResult] gets how many groups there are, or an error to show. */
 @Composable
-fun rememberSignIn(sync: GroupSync, onResult: (restored: Int?, error: String?) -> Unit): () -> Unit {
+fun rememberSignIn(sync: GroupSync, onResult: (groups: Int?, error: String?) -> Unit): () -> Unit {
     val scope = rememberCoroutineScope()
     val activity = LocalContext.current.findActivity()
     val report by rememberUpdatedState(onResult)
@@ -68,7 +65,7 @@ fun rememberSignIn(sync: GroupSync, onResult: (restored: Int?, error: String?) -
         if (activity != null) {
             scope.launch {
                 sync.signIn(activity).fold(
-                    onSuccess = { restored -> report(restored, null) },
+                    onSuccess = { groups -> report(groups, null) },
                     onFailure = { report(null, it.message ?: "Could not sign in.") },
                 )
             }
@@ -86,192 +83,177 @@ internal fun inviteMessage(groupName: String, code: String): String =
     "Join \"$groupName\" on Splitwiser so we can all add expenses:\n" +
         "https://${BuildConfig.FIREBASE_PROJECT}.firebaseapp.com/join#${formatCode(code)}"
 
-/** Says whether a group is online, and opens the way to get others into it. */
+internal fun signedInMessage(groups: Int): String = when (groups) {
+    0 -> "Signed in"
+    1 -> "Signed in. You have 1 group."
+    else -> "Signed in. You have $groups groups."
+}
+
+/** What to say about how far saving has got. [status] is null while nobody is signed in. */
+internal fun savingState(status: SyncStatus?): Pair<String, ImageVector> = when (status) {
+    null -> "Only on this phone. Sign in to save it and share it." to Icons.Default.CloudOff
+    SyncStatus.OFFLINE -> "No connection. Your changes are saved online once you are back." to Icons.Default.CloudOff
+    SyncStatus.SAVING -> "Saving online" to Icons.Default.CloudSync
+    SyncStatus.SAVED -> "Saved online" to Icons.Default.CloudDone
+}
+
+/** Says whether a group is saved online, and opens the way to get others into it. */
 @Composable
-fun SharingCard(container: AppContainer, group: Group, currentUser: User?, onDataChanged: () -> Unit) {
+fun SharingCard(container: AppContainer, group: Group, onDataChanged: () -> Unit) {
     val sync = container.sync
     if (!sync.available) return
-    val info = sync.groups.collectAsStateWithLifecycle().value[group.id]
-    val status = sync.status.collectAsStateWithLifecycle().value[group.id]
+    val user by sync.user.collectAsStateWithLifecycle()
+    val joined = sync.groups.collectAsStateWithLifecycle().value[group.id]?.joinedCount ?: 1
+    val status = sync.status.collectAsStateWithLifecycle().value[group.id] ?: SyncStatus.SAVING
+    val (subtitle, icon) = savingState(status.takeIf { user != null })
     var open by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
 
     ListCard {
         ListRow(
-            title = when {
-                info == null -> "Invite others"
-                info.joinedCount == 1 -> "Shared, nobody has joined yet"
-                else -> "Shared, on ${info.joinedCount} phones"
+            title = when (joined) {
+                1 -> "Invite others"
+                2 -> "Shared with 1 other person"
+                else -> "Shared with ${joined - 1} others"
             },
-            subtitle = when {
-                info == null -> "Everyone adds expenses from their own phone"
-                status == SyncStatus.SAVING -> "Saving online"
-                status == SyncStatus.SIGNED_OUT -> "Not syncing. Sign in with Google in Account."
-                status == SyncStatus.OFFLINE -> "No connection. Your changes are sent once you are back online."
-                else -> "Saved online"
-            },
+            subtitle = subtitle,
             subtitleMaxLines = 2,
             onClick = { open = true },
-            leading = {
-                IconTile(
-                    when {
-                        info == null -> Icons.Default.GroupAdd
-                        status == SyncStatus.SAVING -> Icons.Default.CloudSync
-                        status == SyncStatus.OFFLINE || status == SyncStatus.SIGNED_OUT -> Icons.Default.CloudOff
-                        else -> Icons.Default.CloudDone
-                    },
-                )
-            },
+            leading = { IconTile(if (joined == 1) Icons.Default.GroupAdd else icon) },
             trailing = { RowChevron() },
         )
     }
 
     if (open) {
-        if (info == null) {
-            StartSharingDialog(container, group, currentUser, onDataChanged, onDismiss = { open = false })
+        // Turns into the invitation by itself once signed in.
+        if (user == null) {
+            SignInDialog(container, group, onDataChanged, onDismiss = { open = false })
         } else {
-            InviteDialog(
-                container = container,
-                group = group,
-                code = info.code,
-                onStop = {
-                    open = false
-                    scope.launch { sync.stopSharing(group.id) }
-                },
-                onDismiss = { open = false },
-            )
+            InviteDialog(container, group, onDismiss = { open = false })
         }
     }
 }
 
 @Composable
-private fun StartSharingDialog(
-    container: AppContainer,
-    group: Group,
-    currentUser: User?,
-    onDataChanged: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val scope = rememberCoroutineScope()
-    val user by container.sync.user.collectAsStateWithLifecycle()
-    // Google normally supplies the name.
-    val askName = user != null && user?.name.isNullOrBlank() && currentUser.needsName()
-    var name by remember { mutableStateOf("") }
+private fun SignInDialog(container: AppContainer, group: Group, onDataChanged: () -> Unit, onDismiss: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-
-    val share = {
-        busy = true
-        error = null
-        scope.launch {
-            // The dialog turns into the invitation by itself once the group is shared.
-            container.sync.share(group.id, name.trim().ifEmpty { null }).fold(
-                onSuccess = { onDataChanged() },
-                onFailure = { error = it.message ?: "Could not share the group. Try again." },
-            )
-            busy = false
-        }
-        Unit
-    }
-    val signIn = rememberSignIn(container.sync) { restored, message ->
+    val signIn = rememberSignIn(container.sync) { groups, message ->
         busy = false
         error = message
-        if (restored != null) share()
+        if (groups != null) onDataChanged()
     }
-
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Share \"${group.name}\"?") },
+        title = { Text("Invite to \"${group.name}\"") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Text(
-                    "This group is saved online, and everyone you invite can see and change it. " +
-                        "Your other groups stay on this phone.",
+                    "Sign in so the others can see it is you. Your groups are then saved to your account, " +
+                        "and only people you invite can see them.",
                 )
-                if (askName) {
-                    AppTextField(
-                        value = name,
-                        onValueChange = { name = it },
-                        label = "Your name, for the others",
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
                 error?.let { ErrorBanner(it) }
             }
         },
         confirmButton = {
             Button(
-                enabled = !busy && (!askName || name.isNotBlank()),
+                enabled = !busy,
                 onClick = {
-                    if (user != null) {
-                        share()
-                    } else {
-                        busy = true
-                        error = null
-                        signIn()
-                    }
+                    busy = true
+                    error = null
+                    signIn()
                 },
-            ) {
-                Text(
-                    when {
-                        busy -> "One moment"
-                        user == null -> "Continue with Google"
-                        else -> "Share group"
-                    },
-                )
-            }
+            ) { Text(if (busy) "One moment" else "Continue with Google") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
 
 @Composable
-private fun InviteDialog(
-    container: AppContainer,
-    group: Group,
-    code: String,
-    onStop: () -> Unit,
-    onDismiss: () -> Unit,
-) {
+private fun InviteDialog(container: AppContainer, group: Group, onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
-    val message = inviteMessage(group.name, code)
+    var invite by remember { mutableStateOf<String?>(null) }
+    var cancelled by remember { mutableStateOf(false) }
     var copied by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    fun attempt(work: suspend () -> Result<Unit>) {
+        busy = true
+        error = null
+        scope.launch {
+            work().onFailure { error = it.message ?: "That did not work. Try again in a moment." }
+            busy = false
+        }
+    }
+    val create = {
+        attempt {
+            container.sync.invite(group.id).map { code ->
+                invite = code
+                cancelled = false
+                copied = false
+            }
+        }
+    }
+    LaunchedEffect(group.id) { create() }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Invite to \"${group.name}\"") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    text = formatCode(code),
-                    style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Monospace),
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text("Anyone with this link or code can see and change the group, so only send it to people in it.")
-                PrimaryButton(
-                    text = "Send invitation",
-                    icon = Icons.AutoMirrored.Filled.Send,
-                    onClick = { container.exportShareHelper.shareText(message, title = "Send invitation") },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                SecondaryButton(
-                    text = if (copied) "Copied" else "Copy invitation",
-                    icon = Icons.Default.ContentCopy,
-                    onClick = {
-                        clipboard.setText(AnnotatedString(message))
-                        copied = true
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                SecondaryButton(
-                    text = "Send the app",
-                    icon = Icons.Default.Android,
-                    onClick = { scope.launch { container.exportShareHelper.shareApp() } },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                TextButton(onClick = onStop) { Text("Stop syncing on this phone", color = MaterialTheme.colorScheme.error) }
+                error?.let { ErrorBanner(it) }
+                invite?.let { code ->
+                    val message = inviteMessage(group.name, code)
+                    Text(
+                        text = formatCode(code),
+                        style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Monospace),
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text("Anyone with this link can join the group, so only send it to people who belong in it.")
+                    PrimaryButton(
+                        text = "Send invitation",
+                        icon = Icons.AutoMirrored.Filled.Send,
+                        onClick = { container.exportShareHelper.shareText(message, title = "Send invitation") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    SecondaryButton(
+                        text = if (copied) "Copied" else "Copy invitation",
+                        icon = Icons.Default.ContentCopy,
+                        onClick = {
+                            clipboard.setText(AnnotatedString(message))
+                            copied = true
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    SecondaryButton(
+                        text = "Send the app",
+                        icon = Icons.Default.Android,
+                        onClick = { scope.launch { container.exportShareHelper.shareApp() } },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    TextButton(
+                        enabled = !busy,
+                        onClick = {
+                            attempt {
+                                container.sync.cancelInvite(group.id).map {
+                                    invite = null
+                                    cancelled = true
+                                }
+                            }
+                        },
+                    ) { Text("Cancel this link", color = MaterialTheme.colorScheme.error) }
+                }
+                if (cancelled) Text("The link no longer works. Everyone who already joined is still in the group.")
+                if (invite == null && (cancelled || error != null)) {
+                    SecondaryButton(
+                        text = if (error != null) "Try again" else "Make a new link",
+                        enabled = !busy,
+                        onClick = create,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                if (invite == null && !cancelled && error == null) Text("Making a link")
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },

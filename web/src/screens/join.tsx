@@ -97,7 +97,7 @@ function Finder({ start }: { start: string }) {
                   {person.id !== SOMEONE_NEW && <Avatar name={person.name} color={person.avatar_color} />}
                   <span class="row-text">
                     <span class="row-title">{person.name}</span>
-                    {person.joined && <span class="row-subtitle">Already joined from a phone</span>}
+                    {person.joined && <span class="row-subtitle">Already joined</span>}
                     {person.id === SOMEONE_NEW && <span class="row-subtitle">Adds you to the group</span>}
                   </span>
                   <input type="radio" class="radio" name="member" checked={member === person.id} onChange={() => setMember(person.id)} />

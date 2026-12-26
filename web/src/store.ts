@@ -31,6 +31,9 @@ export function storeOf(db: Firestore, uid: string): Cloud {
     batch.update(groupAt(code), { invite });
     if (old) batch.delete(inviteAt(old));
     if (invite) batch.set(inviteAt(invite), { group: code });
+    // Opening a link already lets someone look. Whoever left it at that goes with the link.
+    const { docs } = await reconnecting(() => getDocsFromServer(people(code)));
+    for (const entry of docs) if (entry.get("member") == null && entry.id !== uid) batch.delete(entry.ref);
     await batch.commit();
   };
 
@@ -89,8 +92,9 @@ export function storeOf(db: Firestore, uid: string): Cloud {
     shutOut: (code, member) =>
       online(async () => {
         const theirs = await reconnecting(() => getDocsFromServer(query(people(code), where("member", "==", member))));
-        await Promise.all(theirs.docs.filter((entry) => entry.id !== uid).map((entry) => deleteDoc(entry.ref)));
-        await setInvite(code, null);
+        const others = theirs.docs.filter((entry) => entry.id !== uid);
+        await Promise.all(others.map((entry) => deleteDoc(entry.ref)));
+        if (others.length > 0) await setInvite(code, null);
       }),
     invite: async (code) => (await online(() => read(groupAt(code)))).get("invite") ?? null,
     setInvite: (code, invite) => online(() => setInvite(code, invite)),

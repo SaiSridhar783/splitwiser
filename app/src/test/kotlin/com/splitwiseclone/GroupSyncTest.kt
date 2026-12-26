@@ -11,6 +11,7 @@ import com.splitwiseclone.bridge.GroupType
 import com.splitwiseclone.bridge.NativeBridge
 import com.splitwiseclone.bridge.RustJniEngine
 import com.splitwiseclone.bridge.SplitInput
+import com.splitwiseclone.bridge.UpdateProfileRequest
 import com.splitwiseclone.bridge.findOrAddPerson
 import com.splitwiseclone.cloud.CloudUser
 import com.splitwiseclone.cloud.GroupSync
@@ -24,6 +25,8 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -48,10 +51,12 @@ class GroupSyncTest {
     private val server = PretendServer()
     private val activity by lazy { Robolectric.buildActivity(Activity::class.java).get() }
 
+    private fun account(name: String) = CloudUser("account-$name", name, "$name@example.com".lowercase())
+
     private inner class Phone(name: String, signedIn: Boolean = true) {
         private val dir = File(ApplicationProvider.getApplicationContext<Application>().filesDir, UUID.randomUUID().toString())
         val engine = RustJniEngine(dir.apply { mkdirs() }.absolutePath, ioDispatcher = Dispatchers.Unconfined)
-        val cloud = server.connect(CloudUser("account-$name", name, "$name@example.com".lowercase()), signedIn)
+        val cloud = server.connect(account(name), signedIn)
         val sync = GroupSync(engine, cloud)
 
         suspend fun balance(groupId: String): Long = engine.getGroupDetail(groupId).getOrThrow().memberBalances
@@ -63,8 +68,14 @@ class GroupSyncTest {
         suspend fun members(groupId: String): List<String> =
             engine.getGroupDetail(groupId).getOrThrow().members.map { it.name }.sorted()
 
-        suspend fun spend(groupId: String, what: String, total: Long) {
-            val people = engine.getGroupDetail(groupId).getOrThrow().members.map { it.id }
+        suspend fun groupNames(): List<String> = engine.listGroups(includeArchived = true).getOrThrow().map { it.group.name }
+
+        suspend fun spend(groupId: String, what: String, total: Long) =
+            spend(groupId, what, total, engine.getGroupDetail(groupId).getOrThrow().members.map { it.id })
+
+        suspend fun spendAlone(friendId: String, what: String, total: Long) = spend(null, what, total, listOf("u_self", friendId))
+
+        private suspend fun spend(groupId: String?, what: String, total: Long, people: List<String>) {
             engine.addExpense(
                 CreateExpenseRequest(
                     groupId = groupId,
@@ -94,7 +105,7 @@ class GroupSyncTest {
             CreateGroupRequest("Goa", GroupType.TRIP, listOf("u_self", friend.id), defaultCurrency = "INR"),
         ).getOrThrow()
         asha.spend(group.id, "Dinner", 1_000)
-        val code = asha.sync.share(group.id, null).getOrThrow()
+        val code = asha.sync.invite(group.id).getOrThrow()
 
         rahul.sync.signIn(activity).getOrThrow()
         val found = rahul.sync.find(inviteMessage("Goa", code))!!.getOrThrow()
@@ -160,58 +171,147 @@ class GroupSyncTest {
     }
 
     @Test
-    fun signingInOnANewPhoneBringsSharedGroupsBack() = runTest {
+    fun everythingIsThereOnANewPhone() = runTest {
         val asha = Phone("Asha")
         val rahul = Phone("Rahul")
         val goa = shareGoa(asha, rahul)
+        val max = rahul.engine.findOrAddPerson("Max", emptyList()).getOrThrow()
+        rahul.spendAlone(max.id, "Cinema", 800)
+        assertTrue(rahul.sync.syncOnce())
+        assertFalse(rahul.sync.hasUnsaved())
 
         val newPhone = Phone("Rahul", signedIn = false)
         assertEquals(1, newPhone.sync.signIn(activity).getOrThrow())
+        assertFalse(newPhone.sync.arriving.value)
         assertEquals(-500L, newPhone.balance(goa))
         assertEquals(listOf("Asha", "Rahul"), newPhone.members(goa))
-        assertEquals("Signing in again finds nothing new", 0, newPhone.sync.signIn(activity).getOrThrow())
+        assertEquals(400L, newPhone.engine.listFriends().getOrThrow().single { it.user.id == max.id }.balancesByCurrency.single().amountMinor)
     }
 
     @Test
-    fun aGroupLeftOnPurposeStaysAway() = runTest {
-        val asha = Phone("Asha")
-        val rahul = Phone("Rahul")
-        openApp(rahul)
-        val goa = shareGoa(asha, rahul)
-        rahul.sync.stopSharing(goa).getOrThrow()
-        runCurrent()
-        assertEquals(listOf("Dinner"), rahul.expenses(goa)) // the copy stays
-        assertNull(rahul.sync.groups.value[goa])
-        assertEquals(0, Phone("Rahul", signedIn = false).sync.signIn(activity).getOrThrow())
-    }
-
-    @Test
-    fun signingOutPausesSyncing() = runTest {
+    fun signingOutEmptiesThePhoneAndSigningInFillsItAgain() = runTest {
         val asha = Phone("Asha")
         val rahul = Phone("Rahul")
         openApp(asha)
         openApp(rahul)
         val goa = shareGoa(asha, rahul)
-        rahul.sync.signOut()
+        rahul.sync.signOut().getOrThrow()
+        runCurrent()
+        assertTrue(rahul.groupNames().isEmpty())
+        assertTrue(rahul.engine.listFriends().getOrThrow().isEmpty())
         asha.spend(goa, "Snacks", 200)
         runCurrent()
-        assertEquals(SyncStatus.SIGNED_OUT, rahul.sync.status.value[goa])
-        assertEquals(listOf("Dinner"), rahul.expenses(goa))
-        rahul.sync.signIn(activity).getOrThrow()
+        assertTrue(rahul.groupNames().isEmpty())
+
+        // Someone else borrows the phone.
+        rahul.cloud.account = account("Zoe")
+        assertEquals(0, rahul.sync.signIn(activity).getOrThrow())
+        runCurrent()
+        assertTrue(rahul.groupNames().isEmpty())
+        assertEquals("Zoe", rahul.engine.getProfile().getOrThrow().name)
+        rahul.sync.signOut().getOrThrow()
+
+        rahul.cloud.account = account("Rahul")
+        assertEquals(1, rahul.sync.signIn(activity).getOrThrow())
         runCurrent()
         assertEquals(listOf("Dinner", "Snacks"), rahul.expenses(goa))
+        assertEquals("Rahul", rahul.engine.getProfile().getOrThrow().name)
     }
 
     @Test
-    fun aFailedShareLeavesNothingBehindAndAWrongCodeSaysSo() = runTest {
+    fun aDeletedGroupStaysAwayEvenWhenDeletedOffline() = runTest {
+        val asha = Phone("Asha")
+        asha.sync.signIn(activity).getOrThrow()
+        val flat = asha.engine.createGroup(CreateGroupRequest("Flat", GroupType.HOME, listOf("u_self"))).getOrThrow()
+        assertTrue(asha.sync.syncOnce())
+        val other = Phone("Asha", signedIn = false)
+        assertEquals(1, other.sync.signIn(activity).getOrThrow())
+
+        asha.cloud.online.value = false
+        asha.engine.deleteGroup(flat.id).getOrThrow()
+        assertFalse(asha.sync.syncOnce())
+        assertTrue(asha.sync.hasUnsaved())
+        asha.cloud.online.value = true
+        assertTrue(asha.sync.syncOnce())
+        assertTrue(asha.groupNames().isEmpty())
+        assertTrue(other.sync.syncOnce())
+        assertTrue(other.groupNames().isEmpty())
+    }
+
+    @Test
+    fun aCancelledLinkLetsNobodyInAndANewOneDoes() = runTest {
+        val asha = Phone("Asha")
+        val rahul = Phone("Rahul")
+        val goa = shareGoa(asha, rahul)
+        assertTrue(rahul.sync.syncOnce())
+        val old = asha.sync.invite(goa).getOrThrow()
+        assertEquals("The link stays the same until it is cancelled", old, asha.sync.invite(goa).getOrThrow())
+
+        asha.sync.cancelInvite(goa).getOrThrow()
+        val max = Phone("Max")
+        assertTrue(max.sync.find(old)!!.exceptionOrNull()!!.message!!.contains("does not work any more"))
+        val next = asha.sync.invite(goa).getOrThrow()
+        assertNotEquals(old, next)
+        assertTrue(max.sync.find(old)!!.isFailure)
+        assertEquals("Goa", max.sync.find(next)!!.getOrThrow().preview.name)
+
+        rahul.spend(goa, "Taxi", 400)
+        assertTrue(rahul.sync.syncOnce())
+        assertTrue(asha.sync.syncOnce())
+        assertEquals(listOf("Dinner", "Taxi"), asha.expenses(goa))
+    }
+
+    @Test
+    fun whoeverIsTakenOutLosesTheGroup() = runTest {
+        val asha = Phone("Asha")
+        val rahul = Phone("Rahul")
+        openApp(rahul)
+        val goa = shareGoa(asha, rahul)
+        val removed = mutableListOf<String>()
+        backgroundScope.launch { rahul.sync.removedFrom.collect { removed += it } }
+        val link = asha.sync.invite(goa).getOrThrow()
+        assertTrue(asha.sync.syncOnce())
+
+        val friend = asha.engine.listFriends().getOrThrow().single().user.id
+        val dinner = asha.engine.getGroupDetail(goa).getOrThrow().expenses.single().id
+        asha.engine.deleteExpense(dinner).getOrThrow()
+        asha.engine.removeGroupMember(goa, friend).getOrThrow()
+        assertTrue(asha.sync.syncOnce())
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertTrue(rahul.groupNames().isEmpty())
+        assertEquals(listOf("Goa"), removed)
+        assertTrue(rahul.sync.find(link)!!.isFailure)
+        assertEquals(setOf("account-Asha"), server.peopleIn(asha.sync.groups.value.getValue(goa).code))
+    }
+
+    @Test
+    fun aGroupFromBeforeLinksCouldBeCancelledStillOpens() = runTest {
+        val before = Phone("Asha")
+        before.engine.updateProfile(UpdateProfileRequest(name = "Asha")).getOrThrow()
+        val temp = before.engine.createGroup(CreateGroupRequest("Temp", GroupType.TRIP, listOf("u_self"))).getOrThrow()
+        val info = before.engine.shareGroup(temp.id, null).getOrThrow()
+        server.addOld("account-Asha", info.code, info.selfMemberId, before.engine.sharedChanges(temp.id).getOrThrow())
+
+        val asha = Phone("Asha", signedIn = false)
+        assertEquals(1, asha.sync.signIn(activity).getOrThrow())
+        assertEquals(listOf("Temp"), asha.groupNames())
+        // The link that was sent back then works until it is cancelled.
+        assertEquals("Temp", Phone("Rahul").sync.find(info.code)!!.getOrThrow().preview.name)
+        asha.sync.cancelInvite(temp.id).getOrThrow()
+        assertTrue(Phone("Max").sync.find(info.code)!!.isFailure)
+    }
+
+    @Test
+    fun withoutAConnectionThereIsNoLinkAndAWrongCodeSaysSo() = runTest {
         val asha = Phone("Asha")
         asha.sync.signIn(activity).getOrThrow()
         val group = asha.engine.createGroup(CreateGroupRequest("Flat", GroupType.HOME, listOf("u_self"))).getOrThrow()
         asha.cloud.online.value = false
-        assertTrue(asha.sync.share(group.id, null).isFailure)
-        assertTrue(asha.engine.listSharedGroups().getOrThrow().isEmpty())
-
+        assertTrue(asha.sync.invite(group.id).isFailure)
         asha.cloud.online.value = true
+        assertTrue(asha.sync.invite(group.id).isSuccess)
+
         assertNull(asha.sync.find("just a normal message"))
         val unknown = asha.sync.find("BCDFGH-JKLMNP-QRSTVW-XYZ234")
         assertNotNull(unknown)

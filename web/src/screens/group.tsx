@@ -3,7 +3,6 @@ import { run, useMaybe, useQuery } from "../engine.ts";
 import { groupBy, money, monthTitle, nameOf, type People } from "../format.ts";
 import { back, go, link, route } from "../router.ts";
 import { shareText } from "../share-out.ts";
-import { groupDeleted } from "../sync.ts";
 import type { Bootstrap, DebtEdge, GroupDetail, Settlement, User } from "../types.ts";
 import {
   AddPerson, Avatar, Balances, Button, Card, Choices, Confirm, Dialog, Empty, ErrorBanner, IconButton, Menu, Page,
@@ -92,7 +91,7 @@ export function GroupPage({ id }: { id: string }) {
           onConfirm={() => {
             close();
             attempt(() => {
-              groupDeleted(id, () => run("delete_group", { id }));
+              run("delete_group", { id });
               back();
             });
           }}

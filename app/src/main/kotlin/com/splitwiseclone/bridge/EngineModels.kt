@@ -970,9 +970,13 @@ enum class SharedRecordKind(val wire: String) {
     @SerialName("member") MEMBER("member"),
     @SerialName("expense") EXPENSE("expense"),
     @SerialName("settlement") SETTLEMENT("settlement"),
+    @SerialName("person") PERSON("person"),
+    @SerialName("rule") RULE("rule"),
+    @SerialName("budget") BUDGET("budget"),
+    @SerialName("profile") PROFILE("profile"),
 }
 
-/** One piece of a shared group. [body] is the engine's own JSON; nothing in Kotlin looks inside. */
+/** One piece of a shared group, or of what is yours alone. [body] is the engine's own JSON. */
 @Serializable
 data class SharedRecord(
     val id: String,
@@ -989,7 +993,19 @@ data class SharedGroupInfo(
     @SerialName("self_member_id") val selfMemberId: String,
     @SerialName("cursor_ms") val cursorMs: Long = 0L,
     @SerialName("joined_count") val joinedCount: Int = 0,
+    /** The server knows this group, and that you are in it. */
+    val online: Boolean = false,
 )
+
+@Serializable
+data class UseAccountRequest(
+    @SerialName("account_id") val accountId: String,
+    val name: String? = null,
+    val email: String? = null,
+)
+
+@Serializable
+data class GroupCode(val code: String)
 
 @Serializable
 data class SharedMember(

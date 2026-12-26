@@ -91,6 +91,9 @@ class ReceiptStorage(private val context: Context) {
         file.delete()
     }
 
+    /** For signing out: photos are not saved online, and belong to whoever was signed in. */
+    suspend fun deleteAll() = withContext(Dispatchers.IO) { receiptsDir.deleteRecursively() }
+
     data class CameraCaptureTarget(
         val file: File,
         val contentUri: Uri,

@@ -14,6 +14,7 @@ import com.splitwiseclone.bridge.GroupType
 import com.splitwiseclone.bridge.RecurringRule
 import com.splitwiseclone.bridge.SplitMode
 import com.splitwiseclone.bridge.SplitwiseEngine
+import com.splitwiseclone.bridge.SplitwiseEngineException
 import com.splitwiseclone.bridge.UpdateGroupRequest
 import com.splitwiseclone.bridge.User
 import com.splitwiseclone.bridge.findOrAddPerson
@@ -97,6 +98,10 @@ class GroupsListViewModel(
 
     fun toggleShowArchived() {
         _uiState.update { it.copy(showArchived = !it.showArchived) }
+    }
+
+    fun showStatus(message: String) {
+        _uiState.update { it.copy(statusMessage = message) }
     }
 
     fun updateQuickText(text: String) {
@@ -231,8 +236,13 @@ class GroupDetailViewModel(
             val bootstrapResult = engine.getBootstrap()
             val detailResult = engine.getGroupDetail(groupId)
             val totals = engine.getGroupTotals(groupId, _uiState.value.totalsMonth)
-            val error = detailResult.exceptionOrNull()?.message
-                ?: bootstrapResult.exceptionOrNull()?.message
+            // Deleted on another device, or somebody took you out of it.
+            val isGone = (detailResult.exceptionOrNull() as? SplitwiseEngineException)?.code == "not_found"
+            val error = if (isGone) {
+                "This group is not on this phone any more."
+            } else {
+                detailResult.exceptionOrNull()?.message ?: bootstrapResult.exceptionOrNull()?.message
+            }
             val bootstrap = bootstrapResult.getOrNull()
             _uiState.update { current ->
                 current.copy(
@@ -240,7 +250,7 @@ class GroupDetailViewModel(
                     currentUser = bootstrap?.currentUser ?: current.currentUser,
                     allFriends = bootstrap?.friends ?: current.allFriends,
                     currencies = bootstrap?.currencies ?: current.currencies,
-                    detail = detailResult.getOrNull() ?: current.detail,
+                    detail = if (isGone) null else detailResult.getOrNull() ?: current.detail,
                     totals = totals.getOrDefault(current.totals),
                     errorMessage = error,
                 )

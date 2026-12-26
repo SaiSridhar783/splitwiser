@@ -187,6 +187,9 @@ fun SplitwiseNavHost(
 
     // Shared groups stay in step while the app is on screen. MainActivity schedules the rest.
     LaunchedEffect(container) { container.sync.incoming.collect { refreshVersion += 1 } }
+    LaunchedEffect(container) {
+        container.sync.removedFrom.collect { name -> snackbar.showSnackbar("You were taken out of $name") }
+    }
     val lifecycleOwner = LocalLifecycleOwner.current
     LaunchedEffect(container, lifecycleOwner) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) { container.sync.run() }
@@ -447,7 +450,15 @@ private fun AppRoutes(
                 onSaved = { savedId, message ->
                     notifyDataChanged()
                     back()
-                    onMessage(message, savedId?.let { id -> { openExpense(id) } })
+                    if (route.expenseId != null && savedId != null) {
+                        // Moving it to another group made it a new expense there.
+                        navController.navigate(SplitwiseRoute.ExpenseDetail(savedId)) {
+                            popUpTo<SplitwiseRoute.ExpenseDetail> { inclusive = true }
+                        }
+                        onMessage(message, null)
+                    } else {
+                        onMessage(message, savedId?.let { id -> { openExpense(id) } })
+                    }
                 },
             )
         }

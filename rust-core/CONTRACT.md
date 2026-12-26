@@ -494,18 +494,18 @@ Nothing is saved: the app shows the draft for checking first. `unmatched_names` 
 ```
 `modules` holds `size * size` characters row by row, `1` = dark. The quiet zone (4 modules on every side) is left to the renderer.
 
-### Shared groups: `SharedRecord`, `SharedGroupInfo`, `SharedGroupPreview`
+### Accounts and shared groups: `SharedRecord`, `SharedGroupInfo`, `SharedGroupPreview`
 ```json
-{ "id": "exp_...", "kind": "group | member | expense | settlement", "version": 1766766000000, "by": "u_...", "body": "{...}" }
+{ "id": "exp_...", "kind": "group | member | person | expense | settlement | rule | budget | profile", "version": 1766766000000, "by": "u_...", "body": "{...}" }
 ```
-A shared group is a set of these on a server, under its secret 24-letter `code`. `body` is engine JSON that nothing else needs to read. Record ids are `group`, `member:<id>`, or the expense or payment id. The higher `version` wins.
+A group is a set of these on a server, under its 24-letter `code`. What belongs to the account alone is another set, with `personal` as its group id and code: friends, expenses and payments in no group, recurring rules, budgets and the profile. In there you are `u_self`, and a `body` of `null` means the thing was removed. `body` is engine JSON that nothing else needs to read. Record ids are `group`, `member:<id>`, `person:<id>`, `rule:<id>`, `budget:<id>`, `profile`, or the expense or payment id. The higher `version` wins.
 ```json
-{ "group_id": "g_...", "code": "...", "self_member_id": "u_...", "cursor_ms": 0, "joined_count": 2 }
+{ "group_id": "g_...", "code": "...", "self_member_id": "u_...", "cursor_ms": 0, "joined_count": 2, "online": true }
 { "group_id": "g_...", "name": "Goa", "members": [{ "id": "u_...", "name": "Asha", "avatar_color": "#...", "joined": true }], "already_joined": false, "suggested_member_id": "string | null" }
 ```
 Rules the engine keeps:
-- `u_self` never leaves the phone. It is swapped for `self_member_id` on the way out and back on the way in.
-- Emails, phone numbers, receipt photos, recurring rules, budgets and other groups are never included. Names, UPI IDs and avatar colours are.
+- In a group, `u_self` never leaves the device. It is swapped for `self_member_id` on the way out and back on the way in.
+- Emails, phone numbers, receipt photos, recurring rules, budgets and other groups are never included in a group. Names, UPI IDs and avatar colours are.
 - Incoming records are checked like a restored backup. A bad one is skipped, and none can touch data outside its group.
 - Nothing is lost offline: edits stay pending until `mark_shared_pushed`, and keep the version they got when first noticed.
 
@@ -556,7 +556,7 @@ Rules the engine keeps:
 | `create_recurring` | `{ group_id?, description, total_minor, currency, category, notes?, payers, split_input, frequency, start_date, end_date? }` | `RecurringRule` |
 | `update_recurring` | `{ id, description?, total_minor?, currency?, category?, notes?, payers?, split_input?, frequency?, next_due_date?, end_date?, active? }` | `RecurringRule` |
 | `delete_recurring` | `{ id }` | `DeleteAck` |
-| `generate_due_recurring` | `{ today_date }` | `GenerateRecurringResponse` |
+| `generate_due_recurring` | `{ today_date }` | `GenerateRecurringResponse`. A bill's id comes from its rule and date, so two devices add the same one |
 | `get_balances_summary` | *(omit)* | `BalancesSummary` |
 | `get_simplified_debts` | `{ group_id?, force_simplify?: bool }` | `Vec<DebtEdge>` |
 | `build_upi_uri` | `{ payee_upi_id, payee_name, amount_minor, currency?, note? }` | `UpiUriResponse` |
@@ -567,7 +567,13 @@ Rules the engine keeps:
 | `settle_friend` | `{ friend_id, payment_method, date, note? }` | `Vec<Settlement>` |
 | `build_qr` | `{ text }` | `QrCodeResponse` |
 | `share_group` | `{ group_id, your_name? }` | `SharedGroupInfo` (`invalid_input` while the profile has no real name) |
-| `stop_sharing` | `{ group_id }` | `DeleteAck` (the local copy stays) |
+| `use_account` | `{ account_id, name?, email? }` | `{ changed: bool }`. Everything on the device belongs to this account from now on. Sample data goes, what was added signed out comes along, and what belonged to another account is taken off the device |
+| `sign_out` | *(none)* | `{ changed: true }`. Empties the device, apart from settings about the device itself |
+| `new_code` | *(none)* | `{ code }`, for an invite |
+| `mark_group_online` | `{ group_id }` | `{ changed: false }`. The server knows the group, and that you are in it |
+| `drop_shared_group` | `{ group_id }` | `DeleteAck`. Takes the group and what is in it off this device only |
+| `list_groups_to_leave` | *(none)* | `Vec<string>`: codes of groups deleted here that the account has not left yet |
+| `mark_group_left` | `{ code }` | `{ changed: false }` |
 | `list_shared_groups` | *(none)* | `Vec<SharedGroupInfo>` |
 | `shared_changes` | `{ group_id }` | `Vec<SharedRecord>` to send |
 | `mark_shared_pushed` | `{ group_id, records: [{ id, version }] }` | `{ changed: false }` |
@@ -588,7 +594,7 @@ Rules the engine keeps:
 
 Note on `settle_friend`: a friend's balance is the sum of what is open in each group plus the non-group ledger. A single `record_settlement` without a `group_id` would zero that sum but leave the groups still showing a debt, so `settle_friend` records one settlement per group and currency, in one atomic write.
 
-Note on compatibility: older state files and backups have no `budgets` (before 1.1.0) or `shared_groups` (before 1.2.0); both default to empty, and `schema_version` stays `1`. New installs default to INR since 1.2.0.
+Note on compatibility: older state files and backups have no `budgets` (before 1.1.0) or `shared_groups` (before 1.2.0), and no `account_id`, `leaving` or `SharedGroup.online` (before 1.5.0); all default to empty, and `schema_version` stays `1`. New installs default to INR since 1.2.0.
 
 Note on concurrency: `execute_json` runs one command at a time per process, because each one reads and rewrites the state file.
 

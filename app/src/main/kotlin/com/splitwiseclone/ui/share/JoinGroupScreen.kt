@@ -144,9 +144,9 @@ fun JoinGroupScreen(
     val state by vm.uiState.collectAsStateWithLifecycle()
     val user by container.sync.user.collectAsStateWithLifecycle()
     var signInError by remember { mutableStateOf<String?>(null) }
-    val signIn = rememberSignIn(container.sync) { restored, message ->
+    val signIn = rememberSignIn(container.sync) { groups, message ->
         signInError = message
-        if (restored != null) {
+        if (groups != null) {
             onDataChanged()
             vm.loadProfile()
         }
@@ -172,7 +172,7 @@ fun JoinGroupScreen(
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Text(
                                     text = "Sign in so the others can see it is you, and so your groups " +
-                                        "come back if you change phones.",
+                                        "are there on any phone you use.",
                                     style = MaterialTheme.typography.bodyLarge,
                                 )
                                 PrimaryButton(
@@ -255,7 +255,7 @@ fun JoinGroupScreen(
                         preview.members.forEach { member ->
                             ListRow(
                                 title = member.name,
-                                subtitle = "Already joined from a phone".takeIf { member.joined },
+                                subtitle = "Already joined".takeIf { member.joined },
                                 onClick = { vm.chooseMember(member.id) },
                                 leading = { AvatarCircle(member.name, member.avatarColor) },
                                 trailing = { RadioButton(selected = state.memberId == member.id, onClick = null) },

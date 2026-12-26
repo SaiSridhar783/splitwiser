@@ -24,8 +24,7 @@ function follow(user: FirebaseUser | null) {
 /** Resumes an earlier sign-in. Returns how many groups there are if the page was just sent back by Google. */
 export async function resume(): Promise<number | null> {
   // Waits for the redirect too, so that the account is known before anything asks for it.
-  const returned = await getRedirectResult(auth);
-  onAuthStateChanged(auth, follow);
+  const returned = await getRedirectResult(auth).finally(() => onAuthStateChanged(auth, follow));
   if (!returned) return null;
   follow(returned.user);
   return arrived();

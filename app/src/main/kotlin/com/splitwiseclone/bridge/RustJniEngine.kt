@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.buildJsonObject
@@ -349,7 +350,7 @@ class RustJniEngine(
     override suspend fun buildQr(text: String): Result<QrCode> =
         callPayload("build_qr", BuildQrRequest(text), BuildQrRequest.serializer(), QrCode.serializer())
 
-    // ── Groups shared between phones ─────────────────────────────────────────
+    // ── Accounts, and groups shared between people ──────────────────────────
 
     override suspend fun shareGroup(groupId: String, yourName: String?): Result<SharedGroupInfo> =
         callPayload(
@@ -359,8 +360,29 @@ class RustJniEngine(
             SharedGroupInfo.serializer(),
         )
 
-    override suspend fun stopSharing(groupId: String): Result<DeleteAck> =
-        callPayload("stop_sharing", SharedGroupRequest(groupId), SharedGroupRequest.serializer(), DeleteAck.serializer())
+    override suspend fun useAccount(request: UseAccountRequest): Result<Boolean> =
+        callPayload("use_account", request, UseAccountRequest.serializer(), SharedRecordsResult.serializer()).map { it.changed }
+
+    override suspend fun signOut(): Result<Unit> = callUnit("sign_out", SharedRecordsResult.serializer()).map { }
+
+    override suspend fun newCode(): Result<String> = callUnit("new_code", GroupCode.serializer()).map { it.code }
+
+    override suspend fun markGroupOnline(groupId: String): Result<Unit> =
+        callPayload(
+            "mark_group_online",
+            SharedGroupRequest(groupId),
+            SharedGroupRequest.serializer(),
+            SharedRecordsResult.serializer(),
+        ).map { }
+
+    override suspend fun dropSharedGroup(groupId: String): Result<DeleteAck> =
+        callPayload("drop_shared_group", SharedGroupRequest(groupId), SharedGroupRequest.serializer(), DeleteAck.serializer())
+
+    override suspend fun listGroupsToLeave(): Result<List<String>> =
+        callUnit("list_groups_to_leave", ListSerializer(String.serializer()))
+
+    override suspend fun markGroupLeft(code: String): Result<Unit> =
+        callPayload("mark_group_left", GroupCode(code), GroupCode.serializer(), SharedRecordsResult.serializer()).map { }
 
     override suspend fun listSharedGroups(): Result<List<SharedGroupInfo>> =
         callUnit("list_shared_groups", ListSerializer(SharedGroupInfo.serializer()))

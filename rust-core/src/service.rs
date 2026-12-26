@@ -195,6 +195,11 @@ impl SplitwiseService {
                 share::drop_group(state, &req.group_id);
                 Ok(DeleteAck { deleted: true, id: req.group_id })
             })?),
+            EngineCommand::ListGroupsToLeave => to_value(&self.state.leaving),
+            EngineCommand::MarkGroupLeft(req) => to_value(self.change(|state| {
+                state.leaving.remove(&req.code);
+                Ok(ApplySharedResponse { changed: false })
+            })?),
             EngineCommand::ListSharedGroups => {
                 to_value(self.state.shared_groups.iter().map(shared_group_info).collect::<Vec<_>>())
             }
@@ -1124,7 +1129,10 @@ impl SplitwiseService {
             }
         }
         self.state.groups.retain(|g| g.id != group_id);
-        self.state.shared_groups.retain(|s| s.group_id != group_id);
+        if let Some(at) = self.state.shared_groups.iter().position(|s| s.group_id == group_id) {
+            let shared = self.state.shared_groups.remove(at);
+            self.state.leaving.insert(shared.code);
+        }
         self.state.activities.push(make_activity(
             ActivityType::GroupDeleted,
             current_id,
@@ -2610,6 +2618,10 @@ impl SplitwiseService {
             None,
             None,
         ));
+
+        // It may come from another account. Whoever signs in next gets it, as with anything added signed out.
+        imported.account_id = None;
+        imported.shared_groups.retain(|s| s.group_id != share::PERSONAL);
 
         let prev = self.state.clone();
         self.state = imported;
