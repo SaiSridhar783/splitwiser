@@ -219,6 +219,39 @@ class GroupSyncTest {
     }
 
     @Test
+    fun deletingTheAccountLeavesOnlyWhatOthersShare() = runTest {
+        val asha = Phone("Asha")
+        val rahul = Phone("Rahul")
+        openApp(asha)
+        openApp(rahul)
+        val goa = shareGoa(asha, rahul)
+        rahul.engine.updateProfile(UpdateProfileRequest(upiId = "rahul@bank")).getOrThrow()
+        val max = rahul.engine.findOrAddPerson("Max", emptyList()).getOrThrow()
+        rahul.spendAlone(max.id, "Cinema", 800)
+        rahul.engine.createGroup(CreateGroupRequest("Flat", GroupType.HOME, listOf("u_self"))).getOrThrow()
+        rahul.sync.notifyEdited()
+        runCurrent()
+        assertTrue(listOf("Cinema", "Flat", "rahul@bank").all { it in server.contents() })
+
+        rahul.cloud.online.value = false
+        assertTrue(rahul.sync.deleteAccount(activity).isFailure)
+        assertEquals(listOf("Flat", "Goa"), rahul.groupNames())
+        rahul.cloud.online.value = true
+
+        assertEquals(true, rahul.sync.deleteAccount(activity).getOrThrow())
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertNull(rahul.sync.user.value)
+        assertTrue(rahul.groupNames().isEmpty())
+        assertTrue(rahul.engine.listFriends().getOrThrow().isEmpty())
+        assertTrue(listOf("Cinema", "Flat", "rahul@bank", "account-Rahul").none { it in server.contents() })
+
+        assertEquals(listOf("Asha", "Rahul"), asha.members(goa))
+        assertEquals(500L, asha.balance(goa))
+        assertEquals(0, rahul.sync.signIn(activity).getOrThrow())
+    }
+
+    @Test
     fun aDeletedGroupStaysAwayEvenWhenDeletedOffline() = runTest {
         val asha = Phone("Asha")
         asha.sync.signIn(activity).getOrThrow()

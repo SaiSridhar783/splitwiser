@@ -345,6 +345,43 @@ class ScreenRenderTest {
         tapText("Sign in with Google")
         letTypingSettle()
         compose.onNodeWithText("Goa Beach Trip").assertIsDisplayed()
+
+        tapText("Account")
+        compose.onNodeWithText("Asha").assertIsDisplayed()
+        tapText("Delete account")
+        shoot("light-delete-account", isDialog())
+        tapText("Continue with Google")
+        letTypingSettle()
+        compose.onNodeWithText("Sign in with Google").assertIsDisplayed()
+        tapText("Groups")
+        compose.onNodeWithText("Split your first bill").assertIsDisplayed()
+        // Rohan still has the group, and nothing else is left.
+        assertTrue(runBlocking { rohan.syncOnce() })
+        assertEquals(setOf("rohan"), server.peopleIn(rohan.groups.value.getValue(goa.id).code))
+        assertTrue("account asha" !in server.contents())
+    }
+
+    @Test
+    fun severalCurrenciesCanBeShownAsOne() {
+        launch()
+        tapText("Tokyo & Paris")
+        compose.onNodeWithText("Show all in ₹ INR").assertIsDisplayed()
+        shoot("light-currencies-each")
+        tapText("Show all in ₹ INR")
+        letTypingSettle()
+        compose.onNodeWithText("Show each currency").assertIsDisplayed()
+        shoot("light-currencies-one")
+        tapText("Balances")
+        shoot("light-currencies-one-balances")
+        tapText("Totals")
+        shoot("light-currencies-one-totals")
+        tapIcon("Back")
+        shoot("light-currencies-one-groups")
+        tapText("Friends")
+        shoot("light-currencies-one-friends")
+        tapText("Account")
+        shootFormDialog("light-exchange-rates", compose.onNodeWithText("Exchange rates"))
+        assertTrue(runBlocking { engine.getSettings().getOrThrow() }.singleCurrency)
     }
 
     @Test
@@ -487,13 +524,13 @@ class ScreenRenderTest {
         tapText("Exact amounts")
         compose.onNodeWithContentDescription("Amount for Maya Chen").performTextInput("50")
         letTypingSettle()
-        compose.onNodeWithText("$40.00 left to split").assertIsDisplayed()
+        compose.onNodeWithText("₹40.00 left to split").assertIsDisplayed()
         shoot("light-form-exact")
         tapText("Shares")
         tapIcon("More shares for Maya Chen")
         letTypingSettle()
-        compose.onNodeWithText("$60.00").assertIsDisplayed()
-        compose.onNodeWithText("$30.00").assertIsDisplayed()
+        compose.onNodeWithText("₹60.00").assertIsDisplayed()
+        compose.onNodeWithText("₹30.00").assertIsDisplayed()
         shoot("light-form-shares")
 
         tapText("By item")
@@ -502,7 +539,7 @@ class ScreenRenderTest {
         compose.onNode(hasSetTextAction() and hasText("Line total")).performTextInput("60")
         compose.onNode(hasSetTextAction() and hasText("Tip")).performTextInput("6")
         letTypingSettle()
-        compose.onAllNodesWithText("$33.00").assertCountEquals(2)
+        compose.onAllNodesWithText("₹33.00").assertCountEquals(2)
         shoot("light-form-items")
 
         tapText("Repeat")

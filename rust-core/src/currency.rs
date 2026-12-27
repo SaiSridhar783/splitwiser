@@ -39,28 +39,28 @@ fn c(code: &str, name: &str, symbol: &str, minor_units: u8) -> CurrencyInfo {
 
 pub fn default_fx_rates() -> FxRatesSnapshot {
     let mut rates = BTreeMap::new();
-    // Units of currency per 1.0 USD (editable by user)
+    // Units of currency per 1.0 USD on 27 December 2026, until someone gets newer ones or types their own.
     let pairs: &[(&str, f64)] = &[
         ("USD", 1.0),
-        ("INR", 84.0),
-        ("EUR", 0.92),
-        ("GBP", 0.79),
-        ("JPY", 154.0),
-        ("CAD", 1.39),
-        ("AUD", 1.53),
-        ("SGD", 1.34),
-        ("AED", 3.6725),
-        ("CHF", 0.88),
-        ("CNY", 7.24),
-        ("KRW", 1390.0),
-        ("MXN", 20.1),
-        ("BRL", 5.75),
-        ("ZAR", 18.1),
-        ("KWD", 0.307),
+        ("INR", 92.95),
+        ("EUR", 0.9344),
+        ("GBP", 0.782),
+        ("JPY", 161.9),
+        ("CAD", 1.435),
+        ("AUD", 1.534),
+        ("SGD", 1.299),
+        ("AED", 3.672),
+        ("CHF", 0.8633),
+        ("CNY", 6.69),
+        ("KRW", 1335.0),
+        ("MXN", 19.86),
+        ("BRL", 5.648),
+        ("ZAR", 17.74),
+        ("KWD", 0.3117),
         ("BHD", 0.376),
         ("OMR", 0.3845),
-        ("THB", 34.5),
-        ("PHP", 58.5),
+        ("THB", 33.93),
+        ("PHP", 64.11),
     ];
     for &(code, rate) in pairs {
         rates.insert(code.to_string(), rate);

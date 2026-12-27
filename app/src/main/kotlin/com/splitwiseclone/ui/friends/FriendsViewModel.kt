@@ -9,6 +9,7 @@ import com.splitwiseclone.bridge.FriendDetail
 import com.splitwiseclone.bridge.FriendSummary
 import com.splitwiseclone.bridge.SplitwiseEngine
 import com.splitwiseclone.bridge.UpdateFriendRequest
+import com.splitwiseclone.bridge.UpdateSettingsRequest
 import com.splitwiseclone.bridge.User
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -276,6 +277,15 @@ class FriendDetailViewModel(
                     detail = detail ?: current.detail,
                     errorMessage = error,
                 )
+            }
+        }
+    }
+
+    fun showInOneCurrency(isOn: Boolean, onChanged: () -> Unit) {
+        viewModelScope.launch {
+            engine.updateSettings(UpdateSettingsRequest(singleCurrency = isOn)).onSuccess {
+                refresh()
+                onChanged()
             }
         }
     }

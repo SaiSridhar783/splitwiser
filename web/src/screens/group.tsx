@@ -1,9 +1,9 @@
 import { useState } from "preact/hooks";
 import { run, useMaybe, useQuery } from "../engine.ts";
-import { groupBy, money, monthTitle, nameOf, type People } from "../format.ts";
+import { groupBy, money, monthTitle, nameOf, type People, shown } from "../format.ts";
 import { back, go, link, route } from "../router.ts";
 import { shareText } from "../share-out.ts";
-import type { Bootstrap, DebtEdge, GroupDetail, Settlement, User } from "../types.ts";
+import type { Bootstrap, DebtEdge, GroupDetail, MemberBalance, Settlement, User } from "../types.ts";
 import {
   AddPerson, Avatar, Balances, Button, Card, Choices, Confirm, Dialog, Empty, ErrorBanner, IconButton, Menu, Page,
   Row, say, Section, SwitchRow, Tile, useAttempt,
@@ -12,6 +12,7 @@ import { AddExpenseButton } from "./add-button.tsx";
 import { ExpenseRow, ME, SettlementRow, usePeople } from "./expense-row.tsx";
 import { DebtLine, findOrAddPerson, friendsNotIn, GroupDialog, GroupTile } from "./groups.tsx";
 import { Gone } from "./gone.tsx";
+import { OneCurrencyButton } from "./one-currency.tsx";
 import { SharingCard } from "./sharing.tsx";
 import { Totals } from "./totals.tsx";
 
@@ -125,6 +126,8 @@ export function RemovePayment({ settlement, whose, onClose, attempt }: {
 const totals = (detail: GroupDetail) =>
   detail.total_spent_by_currency.map((total) => money(total.amount_minor, total.currency)).join(" + ");
 
+const netOf = ({ currency, net_minor, approximate }: MemberBalance) => ({ currency, amount_minor: net_minor, approximate });
+
 /** Your position, and with whom. */
 function Summary({ detail, people, onSettle, onAddPeople, onSeeAll }: {
   detail: GroupDetail;
@@ -135,8 +138,8 @@ function Summary({ detail, people, onSettle, onAddPeople, onSeeAll }: {
 }) {
   const yours = detail.member_balances
     .filter((balance) => balance.user_id === ME)
-    .map((balance) => ({ currency: balance.currency, amount_minor: balance.net_minor }));
-  const debts = detail.active_debts.filter((debt) => [debt.from_user_id, debt.to_user_id].includes(ME))
+    .map(netOf);
+  const debts = detail.shown_debts.filter((debt) => [debt.from_user_id, debt.to_user_id].includes(ME))
     .sort((a, b) => b.amount_minor - a.amount_minor);
   return (
     <Card>
@@ -157,6 +160,7 @@ function Summary({ detail, people, onSettle, onAddPeople, onSeeAll }: {
             )}
           </div>
         )}
+        <OneCurrencyButton balances={detail.member_balances.map(netOf)} />
         {detail.members.length < 2
           ? (
             <>
@@ -225,9 +229,10 @@ function Settling({ detail, people, onSimplify, onManagePeople }: {
   onSimplify: (simplify: boolean) => void;
   onManagePeople: () => void;
 }) {
-  const { group, active_debts: debts } = detail;
+  const { group, shown_debts: debts } = detail;
   const saved = detail.raw_debts.length - detail.simplified_debts.length;
-  const settle = (debt: DebtEdge) => go(link("/settle", {
+  // An estimate cannot be paid, so that opens the list of real amounts.
+  const settle = (debt: DebtEdge) => go(link("/settle", debt.approximate ? { group: group.id } : {
     group: group.id, from: debt.from_user_id, to: debt.to_user_id, amount: debt.amount_minor, currency: debt.currency,
   }));
   return (
@@ -243,7 +248,7 @@ function Settling({ detail, people, onSimplify, onManagePeople }: {
               <Row
                 key={`${debt.from_user_id} ${debt.to_user_id} ${debt.currency}`}
                 title={`${nameOf(debt.from_user_id, ME, people)} ${verb} ${to === "You" ? "you" : to}`}
-                subtitle={money(debt.amount_minor, debt.currency)}
+                subtitle={shown(debt)}
                 leading={<Avatar name={from?.name ?? ""} color={from?.avatar_color} />}
                 trailing={<button type="button" class="text-button" onClick={() => settle(debt)}>Settle</button>}
               />
@@ -263,7 +268,7 @@ function Settling({ detail, people, onSimplify, onManagePeople }: {
         <Card>
           {detail.members.map((member) => {
             const theirs = detail.member_balances.filter((balance) => balance.user_id === member.id);
-            const share = theirs.map((balance) => money(balance.owed_minor, balance.currency)).join(" + ");
+            const share = theirs.map((balance) => shown({ ...balance, amount_minor: balance.owed_minor })).join(" + ");
             const isYou = member.id === ME;
             return (
               <Row
@@ -271,7 +276,7 @@ function Settling({ detail, people, onSimplify, onManagePeople }: {
                 leading={<Avatar name={member.name} color={member.avatar_color} />}
                 trailing={
                   <Balances
-                    balances={theirs.map((balance) => ({ currency: balance.currency, amount_minor: balance.net_minor }))}
+                    balances={theirs.map(netOf)}
                     fallback={detail.display_currency} positive={isYou ? "get back" : "gets back"} negative={isYou ? "owe" : "owes"}
                   />
                 }

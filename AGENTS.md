@@ -28,6 +28,8 @@ link. iPhones use the website, added to the Home Screen.
 
 - Money is `Long`/`i64` minor units everywhere. Never use floats for amounts; only FX rates are floats.
 - The engine is the only place that computes balances, splits or debts. The UI formats and displays.
+- Balances can be shown in one currency (`one_currency.rs`). That is for looking at only: an amount marked `approximate`
+  is never paid, recorded or sent to anyone. Settle with `active_debts` and `balances_by_currency`.
 - To clear a balance with a friend use `settleFriend`, not one ungrouped `recordSettlement`: the
   latter zeroes the friend's total while their groups still show the debt.
 - All merging happens in `rust-core/src/share.rs`. The apps only move records; they never decide which version
@@ -40,7 +42,10 @@ link. iPhones use the website, added to the Home Screen.
   account's own record of them does not count as an edit (`owned_elsewhere`). Without that, two devices overwrite
   each other for ever.
 - Access goes by account. `groups/{code}/people/{uid}` is what lets someone in; a link holds a separate invite code
-  that can be cancelled. Removing a member deletes their entry before the removal is sent.
+  that can be cancelled. Removing a member deletes their entry before the removal is sent. The last person to leave
+  a group deletes it from the server.
+- Deleting an account needs a fresh Google sign-in, sends the last changes, stops syncing, and only then deletes. What
+  the account shares with others stays with them, without the UPI ID.
 - A device new to an account fetches first and sends afterwards, or it would overwrite the account with nothing.
 - Work done for an account must not land after signing out: in Kotlin, change the engine through `change(session)`;
   in TypeScript, check `server === cloud` after every wait.
@@ -138,6 +143,7 @@ The test build reads the same variable. Toolchain setup is in `docs/ENVIRONMENT_
 
 ## Known limits
 
+- After deleting an account, another device that is still signed in keeps its own copy until someone signs out there.
 - Receipt photos are not online. They stay on the device and are deleted when signing out.
 - Anyone in a group can change anything in it, make and cancel its link, and take others out.
 - Someone who is taken out can write nothing from that moment, but if the group is open on their screen Firestore
@@ -149,6 +155,7 @@ The test build reads the same variable. Toolchain setup is in `docs/ENVIRONMENT_
   when opened. On an iPhone, Safari and the Home Screen app each need signing in once.
 - When two people edit the same expense, the later edit replaces the earlier one as a whole.
 - `join_group_by_invite` and `Group.invite_code` are leftovers from before sharing and are not used.
-- Exchange rates are typed in by the user; the defaults are approximate.
+- Exchange rates change only when somebody taps "Get today's rates" or types their own. They come from
+  open.er-api.com, which is free, updates once a day and asks for the link in the dialog.
 - Backups do not include receipt photos.
 - Release builds need a signing config before they can be distributed.

@@ -44,3 +44,7 @@ web/engine/
 web/dist/
 .firebase/
 *-debug.log
+
+# Finished apps, pictures and backups kept beside the code
+/Splitwiser-*
+/.claude/

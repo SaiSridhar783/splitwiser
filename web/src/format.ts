@@ -1,4 +1,4 @@
-import type { CurrencyInfo, User } from "./types.ts";
+import type { CurrencyAmount, CurrencyInfo, User } from "./types.ts";
 
 // Money
 
@@ -31,6 +31,10 @@ export function money(minor: number, currency: string, { absolute = false } = {}
   const sign = minor < 0 && !absolute ? "-" : "";
   return sign + symbolOf(currency) + grouped + (fraction ? `.${fraction}` : "");
 }
+
+/** Without a sign, and with ≈ when exchange rates come into it. */
+export const shown = ({ currency, amount_minor, approximate }: CurrencyAmount) =>
+  (approximate ? "≈ " : "") + money(amount_minor, currency, { absolute: true });
 
 /** Reads what someone typed as minor units. Null when it is not a number. */
 export function parseAmount(text: string, currency: string): number | null {

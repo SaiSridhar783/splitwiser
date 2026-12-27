@@ -67,9 +67,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -78,9 +81,11 @@ import com.splitwiseclone.AppContainer
 import com.splitwiseclone.BuildConfig
 import com.splitwiseclone.bridge.CurrencyInfo
 import com.splitwiseclone.bridge.ExportFileResponse
-import com.splitwiseclone.bridge.FxRatesSnapshot
+import com.splitwiseclone.bridge.ExchangeRate
 import com.splitwiseclone.bridge.MoneyFormatter
 import com.splitwiseclone.bridge.User
+import com.splitwiseclone.platform.RATES_BY
+import com.splitwiseclone.platform.RATES_BY_URL
 import com.splitwiseclone.ui.components.AppTextField
 import com.splitwiseclone.ui.components.AppTopBar
 import com.splitwiseclone.ui.components.AvatarCircle
@@ -96,14 +101,18 @@ import com.splitwiseclone.ui.components.PersonFields
 import com.splitwiseclone.ui.components.PersonForm
 import com.splitwiseclone.ui.components.RowChevron
 import com.splitwiseclone.ui.components.RowDivider
+import com.splitwiseclone.ui.components.SecondaryButton
 import com.splitwiseclone.ui.components.SectionHeader
 import com.splitwiseclone.ui.components.SwitchRow
 import com.splitwiseclone.ui.components.currencyLabel
 import com.splitwiseclone.cloud.overall
+import com.splitwiseclone.ui.share.rememberDeleteAccount
 import com.splitwiseclone.ui.share.rememberSignIn
 import com.splitwiseclone.ui.share.savingState
 import com.splitwiseclone.ui.share.signedInMessage
 import com.splitwiseclone.ui.theme.ThemeMode
+import java.math.BigDecimal
+import java.math.MathContext
 import kotlinx.coroutines.launch
 
 private val ReminderIntervalOptions = listOf(6, 12, 24, 48, 168)
@@ -112,6 +121,7 @@ private val ReminderIntervalOptions = listOf(6, 12, 24, 48, 168)
 @Composable
 fun AccountSettingsScreen(
     container: AppContainer,
+    refreshVersion: Int = 0,
     onOpenInsights: () -> Unit,
     onOpenBudgets: () -> Unit,
     onOpenRecurring: () -> Unit,
@@ -153,8 +163,26 @@ fun AccountSettingsScreen(
             }
         }
     }
-    // Something may have come from another device, such as a new name.
-    LaunchedEffect(container) { container.sync.incoming.collect { viewModel.refresh() } }
+    // Something may have changed elsewhere, such as a name on another device.
+    LaunchedEffect(refreshVersion) {
+        if (refreshVersion > 0) viewModel.refresh(showLoading = false)
+    }
+    var showDeleteAccount by remember { mutableStateOf(false) }
+    val leftAccount = { message: String ->
+        scope.launch {
+            container.receiptStorage.deleteAll()
+            viewModel.refresh()
+            onDataChanged()
+            viewModel.notifyMessage(message)
+        }
+        Unit
+    }
+    val deleteAccount = rememberDeleteAccount(container.sync) { isDeleted, error ->
+        when {
+            error != null -> viewModel.notifyMessage(error, isError = true)
+            isDeleted == true -> leftAccount("Your account is deleted")
+        }
+    }
     /** Whether something would be lost by signing out. Null while not asking. */
     var signOutLoses by remember { mutableStateOf<Boolean?>(null) }
 
@@ -263,7 +291,7 @@ fun AccountSettingsScreen(
                     item(key = "error") {
                         ErrorBanner(
                             message = state.errorMessage.orEmpty(),
-                            onRetry = viewModel::refresh,
+                            onRetry = { viewModel.refresh() },
                             onDismiss = viewModel::clearError,
                             modifier = Modifier.padding(bottom = 12.dp),
                         )
@@ -333,8 +361,15 @@ fun AccountSettingsScreen(
                         SettingsRow(
                             icon = Icons.Default.CurrencyExchange,
                             title = "Exchange rates",
-                            subtitle = "Set by you, not updated online",
+                            subtitle = "What others are worth in ${state.settings.defaultCurrency}, set by you",
                             onClick = { showFxDialog = true },
+                        )
+                        RowDivider()
+                        SwitchRow(
+                            title = "Show balances in one currency",
+                            subtitle = "Everything in ${currencyLabel(state.settings.defaultCurrency)}, at your exchange rates",
+                            checked = state.settings.singleCurrency,
+                            onCheckedChange = viewModel::setSingleCurrency,
                         )
                     }
                 }
@@ -478,6 +513,20 @@ fun AccountSettingsScreen(
                                     )
                                 },
                             )
+                        } else {
+                            RowDivider()
+                            ListRow(
+                                title = "Delete account",
+                                titleColor = MaterialTheme.colorScheme.error,
+                                onClick = { showDeleteAccount = true },
+                                leading = {
+                                    IconTile(
+                                        icon = Icons.Default.DeleteForever,
+                                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                                        background = MaterialTheme.colorScheme.errorContainer,
+                                    )
+                                },
+                            )
                         }
                     }
                 }
@@ -541,12 +590,18 @@ fun AccountSettingsScreen(
     }
 
     if (showFxDialog) {
-        FxRatesEditorDialog(
-            fxRates = state.fxRates,
-            currencies = state.currencies,
+        LaunchedEffect(Unit) { viewModel.loadExchangeRates() }
+        ExchangeRatesDialog(
+            mainCurrency = state.settings.defaultCurrency,
+            rates = state.exchangeRates,
+            isBusy = state.isBusy,
             errorMessage = state.errorMessage,
-            onSaveRate = { code, rate -> viewModel.updateFxRate(code, rate) },
-            onDismiss = { showFxDialog = false },
+            onGetTodays = viewModel::getTodaysRates,
+            onSave = { typed -> viewModel.saveExchangeRates(typed) { showFxDialog = false } },
+            onDismiss = {
+                viewModel.clearError()
+                showFxDialog = false
+            },
         )
     }
 
@@ -565,17 +620,27 @@ fun AccountSettingsScreen(
                 signOutLoses = null
                 scope.launch {
                     container.sync.signOut().fold(
-                        onSuccess = {
-                            container.receiptStorage.deleteAll()
-                            viewModel.refresh()
-                            onDataChanged()
-                            viewModel.notifyMessage("Signed out")
-                        },
+                        onSuccess = { leftAccount("Signed out") },
                         onFailure = { viewModel.notifyMessage(it.message ?: "Could not sign out. Try again.", isError = true) },
                     )
                 }
             },
             onDismiss = { signOutLoses = null },
+        )
+    }
+
+    if (showDeleteAccount) {
+        ConfirmDeleteDialog(
+            title = "Delete your account?",
+            message = "Your friends, expenses, budgets and any group only you use are deleted everywhere, and this cannot " +
+                "be undone. In groups you share, the others keep the expenses and your name, so that their balances " +
+                "still add up. Save a backup first if you might need it. Google asks you to choose your account once more.",
+            confirmLabel = "Continue with Google",
+            onConfirm = {
+                showDeleteAccount = false
+                deleteAccount()
+            },
+            onDismiss = { showDeleteAccount = false },
         )
     }
 
@@ -742,105 +807,79 @@ private fun CurrencyPickerDialog(
     )
 }
 
+/** What each currency is worth in the main one, as many digits as anybody types. */
+private fun ExchangeRate.short(): String = BigDecimal(worth).round(MathContext(5)).stripTrailingZeros().toPlainString()
+
 @Composable
-private fun FxRatesEditorDialog(
-    fxRates: FxRatesSnapshot?,
-    currencies: List<CurrencyInfo>,
+private fun ExchangeRatesDialog(
+    mainCurrency: String,
+    rates: List<ExchangeRate>,
+    isBusy: Boolean,
     errorMessage: String?,
-    onSaveRate: (currencyCode: String, rateInput: String) -> Unit,
+    onGetTodays: () -> Unit,
+    onSave: (Map<String, String>) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val existingRates = fxRates?.rates.orEmpty()
-    val allCodes = remember(existingRates, currencies) {
-        (existingRates.keys + currencies.map { it.code }).distinct().sorted()
-    }
-    val draftValues = remember {
-        mutableStateMapOf<String, String>().apply {
-            existingRates.forEach { (k, v) -> put(k, v.toString()) }
-        }
-    }
-    val dirtyCodes = remember { mutableSetOf<String>() }
-    var lastSeenRates by remember { mutableStateOf(existingRates) }
-
-    LaunchedEffect(existingRates) {
-        existingRates.forEach { (k, v) ->
-            if (k !in dirtyCodes || lastSeenRates[k] != v) {
-                draftValues[k] = v.toString()
-                dirtyCodes.remove(k)
-            }
-        }
-        lastSeenRates = existingRates
-    }
-
+    // Only what somebody typed. New rates take its place.
+    val typed = remember(rates) { mutableStateMapOf<String, String>() }
+    val uriHandler = LocalUriHandler.current
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Exchange rates") },
         text = {
             Column {
                 Text(
-                    text = "How much of each currency equals 1 US dollar. Used only to add up totals across currencies.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = "What each currency is worth in ${currencyLabel(mainCurrency)}. Used to add up different " +
+                        "currencies, never to change what was paid.",
+                    style = MaterialTheme.typography.bodyMedium,
                 )
-                if (!errorMessage.isNullOrBlank()) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = errorMessage,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-                Spacer(modifier = Modifier.height(10.dp))
-                LazyColumn(
-                    modifier = Modifier.height(320.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(allCodes, key = { it }) { code ->
-                        val isBase = code.equals("USD", ignoreCase = true)
+                errorMessage?.let { ErrorBanner(it, Modifier.padding(top = 10.dp)) }
+                SecondaryButton(
+                    text = if (isBusy) "One moment" else "Get today's rates",
+                    icon = Icons.Default.CurrencyExchange,
+                    enabled = !isBusy,
+                    onClick = onGetTodays,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                )
+                LazyColumn(modifier = Modifier.height(300.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(rates, key = { it.currency }) { rate ->
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            Text(
-                                text = code,
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                modifier = Modifier.width(48.dp),
-                            )
-                            AppTextField(
-                                value = if (isBase) "1.0" else draftValues[code].orEmpty(),
-                                onValueChange = {
-                                    if (!isBase) {
-                                        dirtyCodes.add(code)
-                                        draftValues[code] = it
-                                    }
-                                },
-                                enabled = !isBase,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                modifier = Modifier.weight(1f),
-                            )
-                            if (!isBase) {
-                                TextButton(
-                                    onClick = { onSaveRate(code, draftValues[code].orEmpty()) },
-                                ) {
-                                    Text("Save")
-                                }
-                            } else {
+                            Column(Modifier.weight(1f)) {
+                                Text(rate.currency, style = MaterialTheme.typography.titleSmall)
                                 Text(
-                                    text = "Base",
-                                    style = MaterialTheme.typography.labelSmall,
+                                    text = rate.name,
+                                    style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 8.dp),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
+                            AppTextField(
+                                value = typed[rate.currency] ?: rate.short(),
+                                onValueChange = { typed[rate.currency] = it },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                modifier = Modifier.width(132.dp).semantics {
+                                    contentDescription = "1 ${rate.currency} in $mainCurrency"
+                                },
+                            )
+                        }
+                    }
+                    // Together with the rates, or the list would open at its end.
+                    if (rates.isNotEmpty()) item(key = "source") {
+                        TextButton(onClick = { uriHandler.openUri(RATES_BY_URL) }, contentPadding = PaddingValues(0.dp)) {
+                            Text("Today's rates by $RATES_BY")
                         }
                     }
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Done") }
+            Button(onClick = { onSave(typed.toMap()) }, enabled = typed.isNotEmpty() && !isBusy) { Text("Save") }
         },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(if (typed.isEmpty()) "Done" else "Cancel") } },
     )
 }
 

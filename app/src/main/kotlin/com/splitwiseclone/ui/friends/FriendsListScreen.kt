@@ -198,7 +198,7 @@ private fun FriendRow(summary: FriendSummary, onClick: () -> Unit) {
         onClick = onClick,
         leading = { AvatarCircle(summary.user.name, summary.user.avatarColor, size = 44.dp) },
         trailing = {
-            RowBalance(summary.balancesByCurrency, summary.convertedNetMinor, summary.displayCurrency)
+            RowBalance(summary.shownBalances, summary.convertedNetMinor, summary.displayCurrency)
         },
     )
 }

@@ -26,6 +26,12 @@ interface GroupCloud {
     suspend fun signIn(activity: Activity): Result<CloudUser?>
     suspend fun signOut()
 
+    /** Asks who it is once more, as an account can only be deleted right after that. False when they changed their mind. */
+    suspend fun confirm(activity: Activity): Result<Boolean>
+
+    /** Deletes the account itself. What it has online has to be gone by then. */
+    suspend fun deleteUser(): Result<Unit>
+
     fun storeOf(user: CloudUser): AccountStore
 }
 
@@ -46,7 +52,12 @@ interface AccountStore {
     /** Puts you in the group as [member]. The group is made if it is new, or [old]: from before groups had people. */
     suspend fun open(code: String, member: String, old: Boolean): Result<Unit>
     suspend fun isIn(code: String): Result<Boolean>
+
+    /** Takes the group out of the account, and deletes it if nobody else is in it. */
     suspend fun leave(code: String): Result<Unit>
+
+    /** Deletes everything the account has. Groups with others in them stay, without you. */
+    suspend fun erase(): Result<Unit>
 
     /** Ends a member's access. If they had joined, the current link stops working too, as they may still have it. */
     suspend fun shutOut(code: String, member: String): Result<Unit>

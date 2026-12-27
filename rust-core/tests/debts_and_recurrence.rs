@@ -113,7 +113,8 @@ fn recurrence_respects_end_date_and_marks_exhausted() {
 
 #[test]
 fn currency_conversion_handles_zero_two_and_three_minor_units() {
-    let fx = default_fx_rates();
+    let mut fx = default_fx_rates();
+    fx.rates.extend([("JPY", 154.0), ("INR", 84.0), ("KWD", 0.307)].map(|(code, rate)| (code.to_string(), rate)));
     // $10.00 -> JPY (rate 154.0, minor_units 0) = 1540
     let jpy = convert_minor(1000, "USD", "JPY", &fx).expect("USD -> JPY");
     assert_eq!(jpy.to_amount_minor, 1540);

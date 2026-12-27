@@ -1,6 +1,6 @@
 import { useState } from "preact/hooks";
 import { useQuery } from "../engine.ts";
-import { addDays, money, today } from "../format.ts";
+import { addDays, money, shown, today } from "../format.ts";
 import { go, link } from "../router.ts";
 import { signIn } from "../sign-in.ts";
 import { account, sharingAvailable } from "../sync.ts";
@@ -41,7 +41,7 @@ export function BalancePanel({ balances }: { balances: Balances }) {
         <div class="lead">
           {net > 0 ? "Overall, you are owed" : net < 0 ? "Overall, you owe" : open ? "Overall, you break even" : "You are all settled up"}
         </div>
-        <div class="total">{balances.by_currency.length > 1 && "≈ "}{money(net, currency, { absolute: true })}</div>
+        <div class="total">{shown({ currency, amount_minor: net, approximate: balances.by_currency.some((balance) => balance.currency !== currency) })}</div>
       </div>
       {owed > 0 && owe > 0 && (
         <div class="figures">

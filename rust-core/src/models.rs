@@ -1017,6 +1017,12 @@ pub struct SetExchangeRateRequest {
     pub worth: f64,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+pub struct SetLiveRatesRequest {
+    /// Units of each currency for one US dollar, as rate services give them.
+    pub rates: BTreeMap<String, f64>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ExchangeRate {
     pub currency: String,
@@ -1491,6 +1497,7 @@ pub enum EngineCommand {
     /// What every other currency is worth in the main one.
     ListExchangeRates,
     SetExchangeRate(SetExchangeRateRequest),
+    SetLiveRates(SetLiveRatesRequest),
     ConvertAmount(ConvertAmountRequest),
 
     ListFriends,

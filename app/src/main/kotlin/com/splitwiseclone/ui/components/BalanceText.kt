@@ -24,6 +24,10 @@ fun balanceColor(amountMinor: Long): Color = when {
     else -> SplitwiseTheme.colors.settledColor
 }
 
+/** Without a sign, and with ≈ when exchange rates come into it. */
+fun shownAmount(amountMinor: Long, currency: String, approximate: Boolean): String =
+    (if (approximate) "≈ " else "") + MoneyFormatter.format(amountMinor, currency, absolute = true)
+
 /** A signed balance as words plus an amount, so the direction never depends on colour alone. */
 @Composable
 fun BalanceText(
@@ -37,7 +41,7 @@ fun BalanceText(
     horizontalAlignment: Alignment.Horizontal = Alignment.End,
     approximate: Boolean = false,
 ) {
-    val formatted = (if (approximate) "≈ " else "") + MoneyFormatter.format(amountMinor, currency, absolute = true)
+    val formatted = shownAmount(amountMinor, currency, approximate)
     val label = when {
         amountMinor > 0L -> labelPositive
         amountMinor < 0L -> labelNegative
@@ -68,7 +72,7 @@ fun BalanceText(
     }
 }
 
-/** One [BalanceText] per currency; "settled up" when there is nothing outstanding. */
+/** One [BalanceText] per amount; "settled up" when there is nothing outstanding. */
 @Composable
 fun BalancesColumn(
     balances: List<CurrencyAmount>,
@@ -89,9 +93,10 @@ fun BalancesColumn(
                 currency = balance.currency,
                 labelPositive = labelPositive,
                 labelNegative = labelNegative,
-                labelZero = labelZero,
+                labelZero = if (balances.any { it.approximate }) "about even" else labelZero,
                 amountStyle = amountStyle,
                 horizontalAlignment = horizontalAlignment,
+                approximate = balance.approximate,
             )
         }
     }
@@ -111,14 +116,15 @@ fun RowBalance(
 ) {
     val open = balances.filter { it.amountMinor != 0L }
     val single = open.singleOrNull()
+    val approximate = open.size > 1 || balances.any { it.approximate }
     BalanceText(
         amountMinor = if (open.size > 1) convertedMinor else single?.amountMinor ?: 0L,
         currency = if (open.size > 1) displayCurrency else single?.currency ?: displayCurrency,
         labelPositive = labelPositive,
         labelNegative = labelNegative,
-        labelZero = if (open.size > 1) "about even" else "settled up",
+        labelZero = if (approximate) "about even" else "settled up",
         amountStyle = MaterialTheme.typography.titleSmall,
-        approximate = open.size > 1,
+        approximate = approximate,
     )
 }
 

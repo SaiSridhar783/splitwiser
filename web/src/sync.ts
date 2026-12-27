@@ -353,8 +353,8 @@ export const unsaved = () =>
   toLeave().length > 0 ||
   everything().some((info) => !info.online || run<SharedRecord[]>("shared_changes", { group_id: info.group_id }).length > 0);
 
-/** Deletes everything the account has online. It stays on this device until {@link forgetDevice}. */
-export async function eraseAccount() {
+/** Deletes everything the account has online, then `deleteUser` the account itself. This device keeps it until {@link forgetDevice}. */
+export async function eraseAccount(deleteUser: () => Promise<void>) {
   const server = online();
   const user = account.peek();
   // The others in a group keep the expenses and a name to go with them, and need nothing else.
@@ -365,6 +365,7 @@ export async function eraseAccount() {
   connect(null, user);
   try {
     await server.erase();
+    await deleteUser();
   } catch (problem) {
     connect(server, user);
     throw problem;

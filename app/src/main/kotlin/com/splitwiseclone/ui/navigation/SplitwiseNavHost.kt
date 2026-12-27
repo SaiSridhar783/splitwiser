@@ -363,6 +363,7 @@ private fun AppRoutes(
         composable<SplitwiseRoute.Account> {
             AccountSettingsScreen(
                 container = container,
+                refreshVersion = refreshVersion,
                 onOpenInsights = openInsights,
                 onOpenBudgets = { navController.navigate(SplitwiseRoute.Budgets) },
                 onOpenRecurring = { navController.navigate(SplitwiseRoute.Recurring) },

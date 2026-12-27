@@ -73,7 +73,9 @@ import com.splitwiseclone.bridge.SettleFriendRequest
 import com.splitwiseclone.bridge.SplitwiseEngineException
 import com.splitwiseclone.bridge.UpdateExpenseRequest
 import com.splitwiseclone.bridge.UpdateFriendRequest
-import com.splitwiseclone.bridge.UpdateFxRateRequest
+import com.splitwiseclone.bridge.ExchangeRate
+import com.splitwiseclone.bridge.SetExchangeRateRequest
+import com.splitwiseclone.bridge.SetLiveRatesRequest
 import com.splitwiseclone.bridge.UpdateGroupRequest
 import com.splitwiseclone.bridge.UpdateProfileRequest
 import com.splitwiseclone.bridge.UpdateRecurringRequest
@@ -296,7 +298,6 @@ class FakeSplitwiseEngine : SplitwiseEngine {
     // Captured calls for assertions
     var lastProfileUpdate: UpdateProfileRequest? = null
     var lastSettingsUpdate: UpdateSettingsRequest? = null
-    var lastFxRateUpdate: UpdateFxRateRequest? = null
     var lastRecordedSettlement: RecordSettlementRequest? = null
     var lastSearchRequest: SearchExpensesRequest? = null
     var lastInsightsRequest: GetInsightsRequest? = null
@@ -439,14 +440,22 @@ class FakeSplitwiseEngine : SplitwiseEngine {
     override suspend fun getFxRates(): Result<FxRatesSnapshot> =
         maybeFail() ?: Result.success(FxRatesSnapshot("USD", fxRates.toMap(), "2026-12-25T10:00:00Z"))
 
-    override suspend fun updateFxRate(request: UpdateFxRateRequest): Result<FxRatesSnapshot> {
-        maybeFail<FxRatesSnapshot>()?.let { return it }
-        lastFxRateUpdate = request
-        if (request.currency.equals("USD", ignoreCase = true) || request.ratePerUsd <= 0.0) {
-            return Result.failure(SplitwiseEngineException("invalid_input", "Invalid FX rate"))
-        }
-        fxRates[request.currency.uppercase()] = request.ratePerUsd
-        return Result.success(FxRatesSnapshot("USD", fxRates.toMap(), "2026-12-25T10:05:00Z"))
+    val savedRates = mutableMapOf<String, Double>()
+    var liveRates: Map<String, Double>? = null
+
+    override suspend fun listExchangeRates(): Result<List<ExchangeRate>> =
+        maybeFail() ?: Result.success(savedRates.map { (code, worth) -> ExchangeRate(code, code, worth) })
+
+    override suspend fun setExchangeRate(request: SetExchangeRateRequest): Result<List<ExchangeRate>> {
+        maybeFail<List<ExchangeRate>>()?.let { return it }
+        savedRates[request.currency] = request.worth
+        return listExchangeRates()
+    }
+
+    override suspend fun setLiveRates(request: SetLiveRatesRequest): Result<List<ExchangeRate>> {
+        maybeFail<List<ExchangeRate>>()?.let { return it }
+        liveRates = request.rates
+        return listExchangeRates()
     }
 
     override suspend fun convertAmount(request: ConvertAmountRequest): Result<ConvertAmountResponse> {

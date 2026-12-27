@@ -11,7 +11,9 @@ import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
+import com.google.firebase.auth.AuthCredential
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.firestore.FirebaseFirestore
@@ -43,20 +45,48 @@ class FirestoreGroupCloud private constructor(private val app: FirebaseApp) : Gr
     private fun FirebaseUser?.toCloudUser(): CloudUser? =
         this?.takeUnless { it.isAnonymous }?.let { CloudUser(it.uid, it.displayName, it.email) }
 
-    override suspend fun signIn(activity: Activity): Result<CloudUser?> = try {
+    override suspend fun signIn(activity: Activity): Result<CloudUser?> = withGoogle(activity) { credential ->
+        val result = auth.signInWithCredential(credential).await()
+        // The listener only hears of it a moment later.
+        result.user.toCloudUser().also { _user.value = it }
+    }
+
+    override suspend fun confirm(activity: Activity): Result<Boolean> = withGoogle(activity) { credential ->
+        val user = auth.currentUser ?: throw IOException("Sign in with Google first.")
+        try {
+            user.reauthenticate(credential).await()
+        } catch (e: FirebaseAuthException) {
+            if (e.errorCode != "ERROR_USER_MISMATCH") throw e
+            throw IOException("That was a different Google account, so nothing was deleted.", e)
+        }
+        true
+    }.map { it ?: false }
+
+    override suspend fun deleteUser(): Result<Unit> = try {
+        auth.currentUser?.delete()?.await()
+        _user.value = null
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(IOException("Your account could not be deleted. Check your internet and try again.", e))
+    }
+
+    /** Lets the user pick an account and uses it. Null when they changed their mind. */
+    private suspend fun <T> withGoogle(activity: Activity, use: suspend (AuthCredential) -> T): Result<T?> = try {
         val option = GetSignInWithGoogleOption.Builder(BuildConfig.FIREBASE_WEB_CLIENT).build()
         val request = GetCredentialRequest.Builder().addCredentialOption(option).build()
         val credential = CredentialManager.create(activity).getCredential(activity, request).credential
         val token = GoogleIdTokenCredential.createFrom(credential.data).idToken
-        val result = auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
-        // The listener only hears of it a moment later.
-        Result.success(result.user.toCloudUser().also { _user.value = it })
+        Result.success(use(GoogleAuthProvider.getCredential(token, null)))
     } catch (e: GetCredentialCancellationException) {
         Result.success(null)
     } catch (e: NoCredentialException) {
         Result.failure(IOException("Add a Google account to this phone first, in its Settings app.", e))
     } catch (e: CancellationException) {
         throw e
+    } catch (e: IOException) {
+        Result.failure(e)
     } catch (e: Exception) {
         Result.failure(IOException("Could not sign in with Google. ${e.message.orEmpty()}".trim(), e))
     }

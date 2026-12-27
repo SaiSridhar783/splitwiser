@@ -190,6 +190,22 @@ fn rates_are_what_a_currency_is_worth_in_the_main_one() {
     phone.ok("set_exchange_rate", json!({ "currency": "INR", "worth": 0.0125 }));
     assert!(close(phone.worth()["INR"], 0.0125) && close(phone.worth()["EUR"], 104.25 / 91.5));
 
+    // From a rate service, which knows more currencies than the app does.
+    phone.ok("update_settings", json!({ "default_currency": "INR" }));
+    let kept = phone.worth();
+    let mut live: BTreeMap<String, f64> = kept.keys().map(|code| (code.clone(), 2.0)).collect();
+    live.extend([("USD".to_string(), 1.0), ("INR".to_string(), 90.0), ("EUR".to_string(), 0.9), ("XYZ".to_string(), 3.0)]);
+    for spoiled in [("KWD", None), ("EUR", Some(0.0)), ("EUR", Some(-1.0)), ("USD", Some(1.1))] {
+        let mut rates = live.clone();
+        rates.remove(spoiled.0);
+        rates.extend(spoiled.1.map(|rate| (spoiled.0.to_string(), rate)));
+        assert_eq!(phone.call("set_live_rates", json!({ "rates": rates }))["ok"], false, "{spoiled:?}");
+        assert_eq!(phone.worth(), kept);
+    }
+    phone.ok("set_live_rates", json!({ "rates": live }));
+    assert!(close(phone.worth()["USD"], 90.0) && close(phone.worth()["EUR"], 100.0) && close(phone.worth()["JPY"], 45.0));
+
+    phone.ok("update_settings", json!({ "default_currency": "USD" }));
     for bad in [json!({ "currency": "USD", "worth": 2.0 }), json!({ "currency": "INR", "worth": 0.0 }), json!({ "currency": "INR", "worth": -5.0 }), json!({ "currency": "XXX", "worth": 1.0 })] {
         assert_eq!(phone.call("set_exchange_rate", bad.clone())["ok"], false, "{bad}");
     }

@@ -34,6 +34,9 @@ class PretendServer {
 
     fun peopleIn(code: String): Set<String> = groups[code]?.people?.keys.orEmpty()
 
+    /** Everything there is, as text. */
+    fun contents(): String = records.entries.joinToString("\n") { (place, all) -> "$place: " + all.values.joinToString { it.record.body } }
+
     /** A group from before groups had people: only records, and a code that whoever had it could use. */
     fun addOld(account: String, code: String, member: String, contents: List<SharedRecord>) {
         records[code] = contents.associate { it.id to Stored(++clock, it) }.toMutableMap()
@@ -49,6 +52,13 @@ class PretendServer {
         fun signIn(): Result<CloudUser?> = Result.success(account).also { user.value = account }
         override suspend fun signOut() {
             user.value = null
+        }
+
+        override suspend fun confirm(activity: Activity): Result<Boolean> = Result.success(true)
+        override suspend fun deleteUser(): Result<Unit> = if (online.value) {
+            Result.success(signOut())
+        } else {
+            Result.failure(IOException("offline"))
         }
 
         override fun storeOf(user: CloudUser): AccountStore = Store(user.id, this)
@@ -112,8 +122,22 @@ class PretendServer {
 
         override suspend fun isIn(code: String) = request { isMember(code) }
 
-        override suspend fun leave(code: String): Result<Unit> = request {
-            groups[code]?.people?.remove(account)
+        override suspend fun leave(code: String): Result<Unit> = request { goOut(code) }
+
+        override suspend fun erase(): Result<Unit> = request {
+            mine.keys.toList().forEach { goOut(it) }
+            records.remove(placeOf(PERSONAL))
+        }
+
+        /** The last one out takes the group along. */
+        private fun goOut(code: String) {
+            val group = groups[code]
+            group?.people?.remove(account)
+            if (group != null && group.people.values.all { it == null }) {
+                group.invite?.let { invites.remove(it) }
+                groups.remove(code)
+                records.remove(code)
+            }
             mine.remove(code)
         }
 

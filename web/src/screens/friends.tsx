@@ -12,6 +12,7 @@ import { AddExpenseButton } from "./add-button.tsx";
 import { ExpenseRow, ME, SettlementRow, usePeople } from "./expense-row.tsx";
 import { Gone } from "./gone.tsx";
 import { GroupRow } from "./groups.tsx";
+import { OneCurrencyButton } from "./one-currency.tsx";
 
 const filters = {
   all: { label: "All", keep: () => true },
@@ -83,7 +84,7 @@ function FriendRow({ friend }: { friend: FriendSummary }) {
       leading={<Avatar name={user.name} color={user.avatar_color} size={44} />}
       trailing={
         <RowBalance
-          balances={friend.balances_by_currency} converted={friend.converted_net_minor} display={friend.display_currency}
+          balances={friend.shown_balances} converted={friend.converted_net_minor} display={friend.display_currency}
         />
       }
     />
@@ -144,12 +145,13 @@ export function FriendPage({ id }: { id: string }) {
       <Card>
         <div class="summary">
           <div class="beside">
-            <Balances balances={detail.balances_by_currency} fallback={detail.display_currency} zero="You are settled up" large />
+            <Balances balances={detail.shown_balances} fallback={detail.display_currency} zero="You are settled up" large />
             <Avatar name={user.name} color={user.avatar_color} size={60} />
           </div>
           <div class="muted small">
             {[user.email, user.phone, user.upi_id].filter(Boolean).map((contact) => <div key={contact}>{contact}</div>)}
           </div>
+          <OneCurrencyButton balances={detail.shown_balances} />
           {hasBalance && (
             <div class="buttons">
               <Button icon="payments" onClick={() => go(link("/settle", { friend: id }))}>Settle up</Button>

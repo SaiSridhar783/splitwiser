@@ -83,6 +83,7 @@ import com.splitwiseclone.ui.components.ErrorBanner
 import com.splitwiseclone.ui.components.IconTile
 import com.splitwiseclone.ui.components.ListCard
 import com.splitwiseclone.ui.components.ListRow
+import com.splitwiseclone.ui.components.OneCurrencyButton
 import com.splitwiseclone.ui.components.PrimaryButton
 import com.splitwiseclone.ui.components.RowChevron
 import com.splitwiseclone.ui.components.RowDivider
@@ -96,6 +97,7 @@ import com.splitwiseclone.ui.components.balanceColor
 import com.splitwiseclone.ui.components.cardItems
 import com.splitwiseclone.ui.components.monthTitle
 import com.splitwiseclone.ui.components.personColor
+import com.splitwiseclone.ui.components.shownAmount
 import com.splitwiseclone.ui.expenses.ExpenseRow
 import com.splitwiseclone.ui.expenses.SettlementRow
 import com.splitwiseclone.ui.expenses.nameOf
@@ -239,6 +241,7 @@ fun GroupDetailScreen(
                         usersById = usersById,
                         onSeeAll = { tab = GroupTab.BALANCES },
                         onAddPeople = { showMembersDialog = true },
+                        onOneCurrency = { vm.showInOneCurrency(it, onDataChanged) },
                         onSettleUp = { onSettleUp(groupId, null, null, null, detail.group.defaultCurrency) },
                         onShare = {
                             container.exportShareHelper.shareText(
@@ -277,7 +280,12 @@ fun GroupDetailScreen(
                         currentUserId = currentUserId,
                         usersById = usersById,
                         onSettle = { edge ->
-                            onSettleUp(groupId, edge.fromUserId, edge.toUserId, edge.amountMinor, edge.currency)
+                            // An estimate cannot be paid, so that opens the list of real amounts.
+                            if (edge.approximate) {
+                                onSettleUp(groupId, null, null, null, detail.group.defaultCurrency)
+                            } else {
+                                onSettleUp(groupId, edge.fromUserId, edge.toUserId, edge.amountMinor, edge.currency)
+                            }
                         },
                         onToggleSimplify = { vm.toggleSimplifyDebts(it, onDataChanged) },
                         onManageMembers = { showMembersDialog = true },
@@ -417,12 +425,13 @@ private fun GroupSummaryCard(
     detail: GroupDetail,
     currentUserId: String?,
     usersById: Map<String, User>,
+    onOneCurrency: (Boolean) -> Unit,
     onSettleUp: () -> Unit,
     onShare: () -> Unit,
     onAddPeople: () -> Unit,
     onSeeAll: () -> Unit,
 ) {
-    val debts = detail.activeDebts.filter { it.fromUserId == currentUserId || it.toUserId == currentUserId }
+    val debts = detail.shownDebts.filter { it.fromUserId == currentUserId || it.toUserId == currentUserId }
         .sortedByDescending { it.amountMinor }
     ListCard {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 20.dp)) {
@@ -430,8 +439,7 @@ private fun GroupSummaryCard(
                 GroupBadge(detail.group, size = 64.dp)
                 Spacer(Modifier.width(16.dp))
                 BalancesColumn(
-                    balances = detail.memberBalances.filter { it.userId == currentUserId }
-                        .map { CurrencyAmount(it.currency, it.netMinor) },
+                    balances = detail.memberBalances.filter { it.userId == currentUserId }.map { it.net },
                     fallbackCurrency = detail.displayCurrency,
                     labelPositive = "you are owed",
                     labelNegative = "you owe",
@@ -452,6 +460,7 @@ private fun GroupSummaryCard(
                     )
                 }
             }
+            OneCurrencyButton(detail.memberBalances.map { it.net }, detail.displayCurrency, onOneCurrency)
             Spacer(Modifier.height(18.dp))
             if (detail.members.size < 2) {
                 Text(
@@ -546,7 +555,10 @@ private fun CurrencyTotals(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Text(format(totals.spentMinor), style = MaterialTheme.typography.displaySmall.tabular)
+            Text(
+                text = shownAmount(totals.spentMinor, totals.currency, totals.approximate),
+                style = MaterialTheme.typography.displaySmall.tabular,
+            )
             Spacer(Modifier.height(12.dp))
             SplitBar(
                 parts = payers.map { SplitPart(it.userId, it.paidMinor, personColor(usersById[it.userId]?.avatarColor)) },
@@ -657,7 +669,7 @@ private fun LazyListScope.balances(
     onManageMembers: () -> Unit,
 ) {
     item(key = "payments_header") { SectionHeader("Payments to make") }
-    if (detail.activeDebts.isEmpty()) {
+    if (detail.shownDebts.isEmpty()) {
         item(key = "all_settled") {
             ListCard {
                 ListRow(
@@ -674,7 +686,7 @@ private fun LazyListScope.balances(
         }
     } else {
         cardItems(
-            detail.activeDebts,
+            detail.shownDebts,
             key = { "debt_${it.fromUserId}_${it.toUserId}_${it.currency}" },
         ) { edge ->
             val from = usersById[edge.fromUserId]
@@ -682,7 +694,7 @@ private fun LazyListScope.balances(
             val verb = if (edge.fromUserId == currentUserId) "pay" else "pays"
             ListRow(
                 title = "${nameOf(edge.fromUserId, currentUserId, usersById)} $verb $to",
-                subtitle = MoneyFormatter.format(edge.amountMinor, edge.currency),
+                subtitle = shownAmount(edge.amountMinor, edge.currency, edge.approximate),
                 leading = { AvatarCircle(from?.name.orEmpty(), from?.avatarColor) },
                 trailing = { TextButton(onClick = { onSettle(edge) }) { Text("Settle") } },
             )
@@ -710,12 +722,12 @@ private fun LazyListScope.balances(
         val theirs = detail.memberBalances.filter { it.userId == member.id }
         ListRow(
             title = if (member.id == currentUserId) "You" else member.name,
-            subtitle = theirs.joinToString(" + ") { MoneyFormatter.format(it.owedMinor, it.currency) }
+            subtitle = theirs.joinToString(" + ") { shownAmount(it.owedMinor, it.currency, it.approximate) }
                 .let { if (it.isEmpty()) null else "Share of costs $it" },
             leading = { AvatarCircle(member.name, member.avatarColor) },
             trailing = {
                 BalancesColumn(
-                    balances = theirs.map { CurrencyAmount(it.currency, it.netMinor) },
+                    balances = theirs.map { it.net },
                     fallbackCurrency = detail.displayCurrency,
                     labelPositive = if (member.id == currentUserId) "get back" else "gets back",
                     labelNegative = if (member.id == currentUserId) "owe" else "owes",

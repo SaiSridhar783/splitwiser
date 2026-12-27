@@ -1,6 +1,6 @@
 import { useState } from "preact/hooks";
 import { addDueBills, run, useQuery } from "../engine.ts";
-import { firstName, joined, money, nameOf, peopleCount, type People } from "../format.ts";
+import { firstName, joined, nameOf, peopleCount, type People, shown } from "../format.ts";
 import { groupColor, groupTypes } from "../icons.tsx";
 import { go } from "../router.ts";
 import { arriving, sharingAvailable } from "../sync.ts";
@@ -87,8 +87,10 @@ const DEBTS_SHOWN = 2;
 
 function BigGroupRow({ summary, people }: { summary: GroupSummary; people: People }) {
   const { group, your_debts: debts, your_balances_by_currency: balances } = summary;
-  const net = balances.length > 1 ? summary.your_converted_net_minor : balances[0]?.amount_minor ?? 0;
-  const amount = money(net, balances.length > 1 ? summary.display_currency : balances[0]?.currency ?? "", { absolute: true });
+  const yours = balances.length === 1
+    ? balances[0]!
+    : { currency: summary.display_currency, amount_minor: summary.your_converted_net_minor, approximate: true };
+  const net = yours.amount_minor;
   return (
     <a class="row group-row" href={`#/groups/${group.id}`}>
       <GroupTile group={group} size={64} />
@@ -97,8 +99,8 @@ function BigGroupRow({ summary, people }: { summary: GroupSummary; people: Peopl
         {balances.length === 0
           ? <span class="group-balance muted">{summary.expense_count === 0 ? "No expenses yet" : "Settled up"}</span>
           : (
-            <span class={`group-balance ${net < 0 ? "owe" : "owed"}`}>
-              {net < 0 ? "You owe" : "You are owed"} {balances.length > 1 && "≈ "}{amount}
+            <span class={`group-balance ${net < 0 ? "owe" : net > 0 ? "owed" : "muted"}`}>
+              {net === 0 ? "About even" : `${net < 0 ? "You owe" : "You are owed"} ${shown(yours)}`}
             </span>
           )}
         {debts.slice(0, DEBTS_SHOWN).map((debt) => <DebtLine key={debt.from_user_id + debt.to_user_id + debt.currency} debt={debt} people={people} />)}
@@ -111,7 +113,7 @@ function BigGroupRow({ summary, people }: { summary: GroupSummary; people: Peopl
 
 /** "Alex owes you ₹500.00", from your side of it. */
 export function DebtLine({ debt, people }: { debt: DebtEdge; people: People }) {
-  const amount = money(debt.amount_minor, debt.currency);
+  const amount = shown(debt);
   return debt.to_user_id === ME
     ? <span class="debt">{firstName(nameOf(debt.from_user_id, ME, people))} owes you <b class="owed">{amount}</b></span>
     : <span class="debt">You owe {firstName(nameOf(debt.to_user_id, ME, people))} <b class="owe">{amount}</b></span>;
@@ -119,7 +121,7 @@ export function DebtLine({ debt, people }: { debt: DebtEdge; people: People }) {
 
 export function GroupRow({ summary }: { summary: GroupSummary }) {
   const { group } = summary;
-  const spent = summary.total_spent_by_currency.map((total) => money(total.amount_minor, total.currency)).join(" + ");
+  const spent = summary.total_spent_by_currency.map(shown).join(" + ");
   return (
     <Row
       title={group.name}

@@ -42,6 +42,7 @@ import com.splitwiseclone.ui.components.ListCard
 import com.splitwiseclone.ui.components.ListRow
 import com.splitwiseclone.ui.components.RowChevron
 import com.splitwiseclone.ui.components.RowDivider
+import com.splitwiseclone.ui.components.shownAmount
 import com.splitwiseclone.ui.theme.BrandCoral
 import com.splitwiseclone.ui.theme.BrandEmerald
 import com.splitwiseclone.ui.theme.BrandMint
@@ -72,8 +73,7 @@ internal fun BalancePanel(balances: BalancesSummary) {
                     color = Color.White.copy(alpha = 0.82f),
                 )
                 Text(
-                    text = (if (balances.byCurrency.size > 1) "≈ " else "") +
-                        MoneyFormatter.format(net, currency, absolute = true),
+                    text = shownAmount(net, currency, approximate = balances.byCurrency.any { it.currency != currency }),
                     style = MaterialTheme.typography.displaySmall.tabular,
                     maxLines = 1,
                 )

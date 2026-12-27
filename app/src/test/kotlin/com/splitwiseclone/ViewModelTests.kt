@@ -209,6 +209,7 @@ class ViewModelTests {
         var syncedAppLock: Boolean? = null
         var syncedReminders: Pair<Boolean, Int>? = null
         var biometricAvailable = false
+        var todaysRates: Result<Map<String, Double>> = Result.failure(java.io.IOException("offline"))
 
         val vm = SettingsViewModel(
             engine = engine,
@@ -216,6 +217,7 @@ class ViewModelTests {
             onSyncAppLock = { syncedAppLock = it },
             onSyncReminders = { enabled, hrs -> syncedReminders = enabled to hrs },
             canAuthenticateBiometric = { biometricAvailable },
+            fetchRates = { todaysRates },
         )
         vm.loadInitial()
         advanceUntilIdle()
@@ -231,14 +233,26 @@ class ViewModelTests {
         assertNull(vm.uiState.value.currentUser?.email)
         assertEquals("priya@okaxis", vm.uiState.value.currentUser?.upiId)
 
-        // FX rate rejects USD and non-positive values
-        vm.updateFxRate("USD", "2.0")
-        assertNotNull(vm.uiState.value.errorMessage)
-        vm.updateFxRate("INR", "-5")
-        assertNotNull(vm.uiState.value.errorMessage)
-        vm.updateFxRate("INR", "85.5")
+        // Exchange rates have to be above zero, and are saved together
+        var closed = 0
+        vm.saveExchangeRates(mapOf("EUR" to "100", "USD" to "-5")) { closed++ }
         advanceUntilIdle()
-        assertEquals(85.5, engine.lastFxRateUpdate?.ratePerUsd ?: 0.0, 0.0001)
+        assertTrue(vm.uiState.value.errorMessage!!.contains("USD"))
+        assertTrue(engine.savedRates.isEmpty())
+        vm.saveExchangeRates(mapOf("EUR" to "100", "USD" to "92.5")) { closed++ }
+        advanceUntilIdle()
+        assertEquals(mapOf("EUR" to 100.0, "USD" to 92.5), engine.savedRates)
+        assertEquals(1, closed)
+
+        // Today's come from a service, and nothing changes when it cannot be reached
+        vm.getTodaysRates()
+        advanceUntilIdle()
+        assertEquals("offline", vm.uiState.value.errorMessage)
+        assertNull(engine.liveRates)
+        todaysRates = Result.success(mapOf("USD" to 1.0, "INR" to 93.0))
+        vm.getTodaysRates()
+        advanceUntilIdle()
+        assertEquals(93.0, engine.liveRates?.get("INR"))
 
         // Theme sync
         vm.updateThemeMode(ThemeMode.DARK)

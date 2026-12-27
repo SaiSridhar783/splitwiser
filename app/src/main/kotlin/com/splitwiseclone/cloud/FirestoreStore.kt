@@ -111,14 +111,36 @@ class FirestoreStore(private val db: FirebaseFirestore, private val uid: String)
 
     override suspend fun isIn(code: String): Result<Boolean> = online { read(me(code)).exists() }
 
-    override suspend fun leave(code: String): Result<Unit> = online {
-        try {
-            me(code).delete().await()
-        } catch (e: FirebaseFirestoreException) {
-            // Taken out already.
-            if (e.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) throw e
+    override suspend fun leave(code: String): Result<Unit> {
+        val gone = runCatching {
+            if (isAlone(code)) {
+                // Without a link nobody else can come in while the group is being deleted.
+                if (online { read(group(code)).exists() }.getOrThrow()) setInvite(code, null).getOrThrow()
+                if (isAlone(code)) {
+                    wipe(group(code).collection("records"))
+                    online { group(code).delete().await() }.getOrThrow()
+                }
+            }
+            online { me(code).delete().await() }.getOrThrow()
         }
-        mine.document(code).delete().await()
+        // Taken out already, if that is not allowed.
+        gone.onFailure { if (it !is NotAllowedException) return Result.failure(it) }
+        return online { mine.document(code).delete().await() }
+    }
+
+    private suspend fun isAlone(code: String): Boolean =
+        online { readAll(people(code)) }.getOrThrow().all { it.id == uid || it.getString("member") == null }
+
+    /** Deletes everything in a collection, a few at a time. */
+    private suspend fun wipe(target: CollectionReference) {
+        online { readAll(target) }.getOrThrow().chunked(PARALLEL_WRITES).forEach { some ->
+            online { coroutineScope { some.map { async { it.reference.delete().await() } }.awaitAll() } }.getOrThrow()
+        }
+    }
+
+    override suspend fun erase(): Result<Unit> = runCatching {
+        online { readAll(mine) }.getOrThrow().forEach { leave(it.id).getOrThrow() }
+        wipe(records(PERSONAL))
     }
 
     override suspend fun shutOut(code: String, member: String): Result<Unit> = online {

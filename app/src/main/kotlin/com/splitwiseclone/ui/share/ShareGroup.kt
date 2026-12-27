@@ -57,16 +57,25 @@ private fun Context.findActivity(): Activity? = when (this) {
 
 /** Signing in needs a screen to appear on. [onResult] gets how many groups there are, or an error to show. */
 @Composable
-fun rememberSignIn(sync: GroupSync, onResult: (groups: Int?, error: String?) -> Unit): () -> Unit {
+fun rememberSignIn(sync: GroupSync, onResult: (groups: Int?, error: String?) -> Unit): () -> Unit =
+    rememberGoogle(sync::signIn, onResult)
+
+/** Google asks for the account once more first. [onResult] gets false when the user changed their mind. */
+@Composable
+fun rememberDeleteAccount(sync: GroupSync, onResult: (isDeleted: Boolean?, error: String?) -> Unit): () -> Unit =
+    rememberGoogle(sync::deleteAccount, onResult)
+
+@Composable
+private fun <T> rememberGoogle(ask: suspend (Activity) -> Result<T>, onResult: (T?, String?) -> Unit): () -> Unit {
     val scope = rememberCoroutineScope()
     val activity = LocalContext.current.findActivity()
     val report by rememberUpdatedState(onResult)
     return {
         if (activity != null) {
             scope.launch {
-                sync.signIn(activity).fold(
-                    onSuccess = { groups -> report(groups, null) },
-                    onFailure = { report(null, it.message ?: "Could not sign in.") },
+                ask(activity).fold(
+                    onSuccess = { report(it, null) },
+                    onFailure = { report(null, it.message ?: "That did not work. Try again in a moment.") },
                 )
             }
         }

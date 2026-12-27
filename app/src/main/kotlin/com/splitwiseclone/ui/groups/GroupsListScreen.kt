@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.splitwiseclone.AppContainer
+import com.splitwiseclone.bridge.CurrencyAmount
 import com.splitwiseclone.bridge.DebtEdge
 import com.splitwiseclone.bridge.Group
 import com.splitwiseclone.bridge.GroupSummary
@@ -61,6 +62,7 @@ import com.splitwiseclone.ui.components.SecondaryButton
 import com.splitwiseclone.ui.components.SectionHeader
 import com.splitwiseclone.ui.components.balanceColor
 import com.splitwiseclone.ui.components.cardItems
+import com.splitwiseclone.ui.components.shownAmount
 import com.splitwiseclone.ui.expenses.nameOf
 import com.splitwiseclone.ui.plan.RecurringRow
 import com.splitwiseclone.ui.share.rememberSignIn
@@ -288,7 +290,8 @@ private fun BigGroupRow(
     onClick: () -> Unit,
 ) {
     val balances = summary.yourBalancesByCurrency
-    val net = balances.singleOrNull()?.amountMinor ?: summary.yourConvertedNetMinor
+    val yours = balances.singleOrNull() ?: CurrencyAmount(summary.displayCurrency, summary.yourConvertedNetMinor, approximate = true)
+    val net = yours.amountMinor
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -308,14 +311,11 @@ private fun BigGroupRow(
             Text(
                 text = when {
                     balances.isEmpty() -> if (summary.expenseCount == 0) "No expenses yet" else "Settled up"
-                    else -> {
-                        val currency = balances.singleOrNull()?.currency ?: summary.displayCurrency
-                        (if (net < 0L) "You owe " else "You are owed ") + (if (balances.size > 1) "≈ " else "") +
-                            MoneyFormatter.format(net, currency, absolute = true)
-                    }
+                    net == 0L -> "About even"
+                    else -> (if (net < 0L) "You owe " else "You are owed ") + shownAmount(net, yours.currency, yours.approximate)
                 },
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold).tabular,
-                color = if (balances.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else balanceColor(net),
+                color = if (balances.isEmpty() || net == 0L) MaterialTheme.colorScheme.onSurfaceVariant else balanceColor(net),
             )
             summary.yourDebts.take(DEBTS_SHOWN).forEach { DebtLine(it, currentUserId, usersById) }
             val more = summary.yourDebts.size - DEBTS_SHOWN
@@ -339,7 +339,7 @@ internal fun DebtLine(debt: DebtEdge, currentUserId: String?, usersById: Map<Str
         text = buildAnnotatedString {
             append(if (isOwed) "$other owes you " else "You owe $other ")
             withStyle(SpanStyle(color = color, fontWeight = FontWeight.SemiBold)) {
-                append(MoneyFormatter.format(debt.amountMinor, debt.currency))
+                append(shownAmount(debt.amountMinor, debt.currency, debt.approximate))
             }
         },
         style = MaterialTheme.typography.bodyMedium.tabular,
@@ -354,7 +354,7 @@ fun GroupRow(
     modifier: Modifier = Modifier,
 ) {
     val spent = summary.totalSpentByCurrency
-        .joinToString(" + ") { MoneyFormatter.format(it.amountMinor, it.currency) }
+        .joinToString(" + ") { shownAmount(it.amountMinor, it.currency, it.approximate) }
     ListRow(
         title = summary.group.name,
         subtitle = listOfNotNull(

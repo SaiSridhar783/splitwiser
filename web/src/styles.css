@@ -216,6 +216,7 @@ a.row:hover, button.row:hover, label.row:hover { background: color-mix(in srgb, 
 .text-button { color: var(--accent); min-height: 44px; padding: 0 8px; font-size: 0.875rem; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; }
 .text-button:disabled { color: var(--faint); }
 .text-button.wide { width: 100%; }
+.text-button.inline { padding: 0; align-self: flex-start; }
 .icon-button { display: grid; place-items: center; flex: none; width: 48px; height: 48px; border-radius: 50%; }
 .icon-button:disabled { color: var(--faint); opacity: 0.7; }
 @media (hover: hover) {

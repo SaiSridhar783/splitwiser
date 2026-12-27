@@ -16,6 +16,7 @@ import com.splitwiseclone.bridge.SplitMode
 import com.splitwiseclone.bridge.SplitwiseEngine
 import com.splitwiseclone.bridge.SplitwiseEngineException
 import com.splitwiseclone.bridge.UpdateGroupRequest
+import com.splitwiseclone.bridge.UpdateSettingsRequest
 import com.splitwiseclone.bridge.User
 import com.splitwiseclone.bridge.findOrAddPerson
 import java.time.LocalDate
@@ -254,6 +255,15 @@ class GroupDetailViewModel(
                     totals = totals.getOrDefault(current.totals),
                     errorMessage = error,
                 )
+            }
+        }
+    }
+
+    fun showInOneCurrency(isOn: Boolean, onChanged: () -> Unit) {
+        viewModelScope.launch {
+            engine.updateSettings(UpdateSettingsRequest(singleCurrency = isOn)).onSuccess {
+                refresh()
+                onChanged()
             }
         }
     }

@@ -57,6 +57,7 @@ import com.splitwiseclone.ui.components.ConfirmDeleteDialog
 import com.splitwiseclone.ui.components.EmptyStateView
 import com.splitwiseclone.ui.components.ErrorBanner
 import com.splitwiseclone.ui.components.ListCard
+import com.splitwiseclone.ui.components.OneCurrencyButton
 import com.splitwiseclone.ui.components.PrimaryButton
 import com.splitwiseclone.ui.components.SecondaryButton
 import com.splitwiseclone.ui.components.SectionHeader
@@ -150,6 +151,7 @@ fun FriendDetailScreen(
                 item(key = "summary") {
                     FriendSummaryCard(
                         detail = detail,
+                        onOneCurrency = { vm.showInOneCurrency(it, onDataChanged) },
                         onSettleUp = { onSettleUp(friendId) },
                         onRemind = {
                             container.exportShareHelper.shareText(
@@ -289,6 +291,7 @@ private fun FriendMenu(onEdit: () -> Unit, onRemove: () -> Unit) {
 @Composable
 private fun FriendSummaryCard(
     detail: FriendDetail,
+    onOneCurrency: (Boolean) -> Unit,
     onSettleUp: () -> Unit,
     onRemind: () -> Unit,
 ) {
@@ -300,7 +303,7 @@ private fun FriendSummaryCard(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     BalancesColumn(
-                        balances = detail.balancesByCurrency,
+                        balances = detail.shownBalances,
                         fallbackCurrency = detail.displayCurrency,
                         labelZero = "You are settled up",
                         amountStyle = MaterialTheme.typography.displaySmall,
@@ -323,6 +326,7 @@ private fun FriendSummaryCard(
                     )
                 }
             }
+            OneCurrencyButton(detail.shownBalances, detail.displayCurrency, onOneCurrency)
             if (hasBalance) {
                 Spacer(Modifier.height(20.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {

@@ -144,8 +144,19 @@ class RustJniEngine(
     override suspend fun getFxRates(): Result<FxRatesSnapshot> =
         callUnit("get_fx_rates", FxRatesSnapshot.serializer())
 
-    override suspend fun updateFxRate(request: UpdateFxRateRequest): Result<FxRatesSnapshot> =
-        callPayload("update_fx_rate", request, UpdateFxRateRequest.serializer(), FxRatesSnapshot.serializer())
+    override suspend fun listExchangeRates(): Result<List<ExchangeRate>> =
+        callUnit("list_exchange_rates", ListSerializer(ExchangeRate.serializer()))
+
+    override suspend fun setExchangeRate(request: SetExchangeRateRequest): Result<List<ExchangeRate>> =
+        callPayload(
+            "set_exchange_rate",
+            request,
+            SetExchangeRateRequest.serializer(),
+            ListSerializer(ExchangeRate.serializer()),
+        )
+
+    override suspend fun setLiveRates(request: SetLiveRatesRequest): Result<List<ExchangeRate>> =
+        callPayload("set_live_rates", request, SetLiveRatesRequest.serializer(), ListSerializer(ExchangeRate.serializer()))
 
     override suspend fun convertAmount(request: ConvertAmountRequest): Result<ConvertAmountResponse> =
         callPayload("convert_amount", request, ConvertAmountRequest.serializer(), ConvertAmountResponse.serializer())

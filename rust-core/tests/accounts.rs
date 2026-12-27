@@ -198,6 +198,20 @@ fn everything_is_there_after_signing_in_somewhere_else() {
 }
 
 #[test]
+fn opening_the_app_again_is_not_an_edit() {
+    let mut server = Server::default();
+    let mut phone = filled(&mut server);
+    server.settle(&mut [(&mut phone, "asha")]);
+    for n in 1..40 {
+        // Rates with as many digits as there can be.
+        call(&mut phone, "set_exchange_rate", json!({ "currency": "INR", "worth": 0.01 + 1.0 / (7.0 * n as f64) }));
+        server.settle(&mut [(&mut phone, "asha")]);
+        phone = SplitwiseService::in_memory(Some(&phone.state_json().expect("state"))).expect("engine");
+        assert_eq!(call(&mut phone, "shared_changes", json!({ "group_id": "personal" })), json!([]), "after {n} times");
+    }
+}
+
+#[test]
 fn signing_out_empties_the_device_and_signing_in_fills_it_again() {
     let mut server = Server::default();
     let mut phone = filled(&mut server);

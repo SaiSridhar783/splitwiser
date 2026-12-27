@@ -6,13 +6,15 @@ import androidx.lifecycle.viewModelScope
 import com.splitwiseclone.bridge.AppSettings
 import com.splitwiseclone.bridge.CurrencyInfo
 import com.splitwiseclone.bridge.EngineThemeMode
+import com.splitwiseclone.bridge.ExchangeRate
 import com.splitwiseclone.bridge.ExportFileResponse
-import com.splitwiseclone.bridge.FxRatesSnapshot
 import com.splitwiseclone.bridge.SplitwiseEngine
-import com.splitwiseclone.bridge.UpdateFxRateRequest
+import com.splitwiseclone.bridge.SetExchangeRateRequest
+import com.splitwiseclone.bridge.SetLiveRatesRequest
 import com.splitwiseclone.bridge.UpdateProfileRequest
 import com.splitwiseclone.bridge.UpdateSettingsRequest
 import com.splitwiseclone.bridge.User
+import com.splitwiseclone.platform.todaysRates
 import com.splitwiseclone.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -35,7 +37,7 @@ data class SettingsUiState(
     val currentUser: User? = null,
     val settings: AppSettings = AppSettings(),
     val currencies: List<CurrencyInfo> = emptyList(),
-    val fxRates: FxRatesSnapshot? = null,
+    val exchangeRates: List<ExchangeRate> = emptyList(),
     val engineVersion: String = "",
     val pendingBackupExport: ExportFileResponse? = null,
     val pendingBackupAction: BackupExportAction? = null,
@@ -63,6 +65,7 @@ class SettingsViewModel(
     private val onSyncAppLock: suspend (Boolean) -> Unit = {},
     private val onSyncReminders: suspend (Boolean, Int) -> Unit = { _, _ -> },
     private val canAuthenticateBiometric: () -> Boolean = { true },
+    private val fetchRates: suspend () -> Result<Map<String, Double>> = ::todaysRates,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SettingsUiState(engineVersion = engine.engineVersion()))
@@ -76,9 +79,9 @@ class SettingsViewModel(
         refresh()
     }
 
-    fun refresh() {
+    fun refresh(showLoading: Boolean = true) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            if (showLoading) _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             val bootstrapResult = engine.getBootstrap()
             bootstrapResult.fold(
                 onSuccess = { bootstrap ->
@@ -88,7 +91,6 @@ class SettingsViewModel(
                             currentUser = bootstrap.currentUser,
                             settings = bootstrap.settings,
                             currencies = bootstrap.currencies,
-                            fxRates = bootstrap.fxRates,
                             engineVersion = engine.engineVersion(),
                         )
                     }
@@ -136,6 +138,7 @@ class SettingsViewModel(
                             busyMessage = null,
                             currentUser = user,
                             infoMessage = "Profile updated.",
+                            dataChangedSignal = it.dataChangedSignal + 1,
                         )
                     }
                 },
@@ -181,38 +184,61 @@ class SettingsViewModel(
         }
     }
 
-    fun updateFxRate(currencyCode: String, rateInput: String) {
-        val code = currencyCode.trim().uppercase()
-        if (code == "USD") {
-            _uiState.update { it.copy(errorMessage = "USD is the base currency (fixed at 1.0).") }
-            return
-        }
-        val parsed = rateInput.trim().toDoubleOrNull()
-        if (parsed == null || !parsed.isFinite() || parsed <= 0.0) {
-            _uiState.update { it.copy(errorMessage = "Enter a valid positive FX rate for $code.") }
-            return
-        }
+    fun setSingleCurrency(isOn: Boolean) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isBusy = true, busyMessage = "Saving FX rate…", errorMessage = null) }
-            engine.updateFxRate(UpdateFxRateRequest(currency = code, ratePerUsd = parsed)).fold(
-                onSuccess = { snapshot ->
+            engine.updateSettings(UpdateSettingsRequest(singleCurrency = isOn)).fold(
+                onSuccess = { updated ->
+                    _uiState.update { it.copy(settings = updated, dataChangedSignal = it.dataChangedSignal + 1) }
+                },
+                onFailure = { err ->
+                    _uiState.update { it.copy(errorMessage = err.message ?: "Could not change this. Try again.") }
+                },
+            )
+        }
+    }
+
+    fun loadExchangeRates() {
+        viewModelScope.launch {
+            engine.listExchangeRates().onSuccess { rates -> _uiState.update { it.copy(exchangeRates = rates, errorMessage = null) } }
+        }
+    }
+
+    /** Saves what was typed, by currency: what one unit is worth in the main one. */
+    fun saveExchangeRates(typed: Map<String, String>, onSaved: () -> Unit) {
+        val worth = typed.mapValues { it.value.trim().toDoubleOrNull() }
+        worth.entries.firstOrNull { (_, value) -> value == null || !value.isFinite() || value <= 0.0 }?.let { (code, _) ->
+            _uiState.update { it.copy(errorMessage = "Enter what 1 $code is worth in ${it.settings.defaultCurrency}.") }
+            return
+        }
+        changeExchangeRates("Exchange rates saved", onSaved) {
+            worth.entries.fold(Result.success(emptyList())) { result, (code, value) ->
+                result.mapCatching { engine.setExchangeRate(SetExchangeRateRequest(code, value!!)).getOrThrow() }
+            }
+        }
+    }
+
+    fun getTodaysRates() = changeExchangeRates("These are today's rates") {
+        fetchRates().mapCatching { engine.setLiveRates(SetLiveRatesRequest(it)).getOrThrow() }
+    }
+
+    private fun changeExchangeRates(done: String, onDone: () -> Unit = {}, change: suspend () -> Result<List<ExchangeRate>>) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+            change().fold(
+                onSuccess = { rates ->
                     _uiState.update {
                         it.copy(
                             isBusy = false,
-                            busyMessage = null,
-                            fxRates = snapshot,
-                            infoMessage = "Updated 1 USD = $parsed $code.",
+                            exchangeRates = rates,
+                            infoMessage = done,
                             dataChangedSignal = it.dataChangedSignal + 1,
                         )
                     }
+                    onDone()
                 },
                 onFailure = { err ->
                     _uiState.update {
-                        it.copy(
-                            isBusy = false,
-                            busyMessage = null,
-                            errorMessage = err.message ?: "Failed to update FX rate.",
-                        )
+                        it.copy(isBusy = false, errorMessage = err.message ?: "Could not change the rates. Try again.")
                     }
                 },
             )
@@ -379,7 +405,6 @@ class SettingsViewModel(
                             currentUser = bootstrap.currentUser,
                             settings = bootstrap.settings,
                             currencies = bootstrap.currencies,
-                            fxRates = bootstrap.fxRates,
                             infoMessage = "Backup restored (${bootstrap.groups.size} groups, ${bootstrap.friends.size} friends).",
                             dataChangedSignal = it.dataChangedSignal + 1,
                         )
@@ -411,7 +436,6 @@ class SettingsViewModel(
                             currentUser = bootstrap.currentUser,
                             settings = bootstrap.settings,
                             currencies = bootstrap.currencies,
-                            fxRates = bootstrap.fxRates,
                             infoMessage = "Demo data loaded (${bootstrap.groups.size} groups, ${bootstrap.friends.size} friends).",
                             dataChangedSignal = it.dataChangedSignal + 1,
                         )
@@ -443,7 +467,6 @@ class SettingsViewModel(
                             currentUser = bootstrap.currentUser,
                             settings = bootstrap.settings,
                             currencies = bootstrap.currencies,
-                            fxRates = bootstrap.fxRates,
                             infoMessage = "All local data has been reset.",
                             dataChangedSignal = it.dataChangedSignal + 1,
                         )

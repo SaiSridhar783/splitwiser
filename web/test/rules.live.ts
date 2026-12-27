@@ -1,7 +1,7 @@
 /** The real firestore.rules and the real Firestore client, in Google's emulator: `bun run test:rules`. */
 import { beforeAll, beforeEach, expect, test } from "bun:test";
 import { initializeApp } from "firebase/app";
-import { connectAuthEmulator, getAuth, GoogleAuthProvider, signInAnonymously, signInWithCredential } from "firebase/auth";
+import { connectAuthEmulator, deleteUser, getAuth, GoogleAuthProvider, signInAnonymously, signInWithCredential } from "firebase/auth";
 import {
   collection, connectFirestoreEmulator, deleteDoc, doc, getDoc, getDocs, initializeFirestore, memoryLocalCache, serverTimestamp,
   setDoc, updateDoc, writeBatch,
@@ -9,14 +9,14 @@ import {
 import { storeOf } from "../src/store.ts";
 import { run } from "../src/engine.ts";
 import {
-  arrived, cancelInvite, type Cloud, connect, findGroup, forgetDevice, inviteTo, joinGroup, NotAllowed, PERSONAL,
+  arrived, cancelInvite, type Cloud, connect, eraseAccount, findGroup, forgetDevice, inviteTo, joinGroup, NotAllowed, PERSONAL,
   sharedGroups, syncNow, unsaved,
 } from "../src/sync.ts";
 import type { Group, GroupDetail, GroupSummary, SharedRecord, User } from "../src/types.ts";
 import { freshEngine } from "./browser.ts";
 
-async function person(name: string, anonymous = false) {
-  const app = initializeApp({ projectId: "demo-splitwiser", apiKey: "none" }, name);
+async function person(name: string, { anonymous = false, device = name } = {}) {
+  const app = initializeApp({ projectId: "demo-splitwiser", apiKey: "none" }, device);
   const auth = getAuth(app);
   connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true });
   const { user } = anonymous
@@ -24,7 +24,7 @@ async function person(name: string, anonymous = false) {
     : await signInWithCredential(auth, GoogleAuthProvider.credential(JSON.stringify({ sub: name, email: `${name}@example.com`, email_verified: true })));
   const db = initializeFirestore(app, { localCache: memoryLocalCache() });
   connectFirestoreEmulator(db, "127.0.0.1", 8080);
-  return { uid: user.uid, db, cloud: storeOf(db, user.uid) };
+  return { uid: user.uid, user, db, cloud: storeOf(db, user.uid) };
 }
 type Person = Awaited<ReturnType<typeof person>>;
 
@@ -43,7 +43,7 @@ const groups = (cloud: Cloud) =>
 
 beforeAll(async () => {
   [asha, rohan, zoe] = await Promise.all([person("asha"), person("rohan"), person("zoe")]);
-  nobody = await person("nobody", true);
+  nobody = await person("nobody", { anonymous: true });
 });
 beforeEach(async () => {
   code = newCode();
@@ -238,6 +238,26 @@ test("nobody can make up a group in someone else's name", async () => {
   batch.set(doc(zoe.db, "groups", other), { owner: asha.uid, invite: null });
   batch.set(doc(zoe.db, "groups", other, "people", zoe.uid), { member: "u_zoe" });
   await refused(batch.commit());
+});
+
+test("the website deletes an account for good", async () => {
+  await freshEngine();
+  const noor = await person("noor");
+  connect(noor.cloud, { id: noor.uid, name: "Noor", email: null });
+  await arrived();
+  run<User>("add_friend", { name: "Max" });
+  run<Group>("create_group", { name: "Flat", group_type: "home", member_ids: [] });
+  await syncNow();
+  expect((await noor.cloud.fetch(PERSONAL)).records.length).toBeGreaterThan(1);
+  expect(await groups(noor.cloud)).toHaveLength(1);
+
+  await eraseAccount(() => deleteUser(noor.user));
+  forgetDevice();
+  await refused(noor.cloud.fetch(PERSONAL));
+  // The same Google account can start again, with nothing in it.
+  const again = await person("noor", { device: "another" });
+  expect(again.uid).not.toBe(noor.uid);
+  expect((await again.cloud.fetch(PERSONAL)).records).toHaveLength(0);
 });
 
 test("the website goes from account to account, with everything going through the real server", async () => {

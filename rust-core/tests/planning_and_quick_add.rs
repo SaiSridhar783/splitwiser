@@ -309,7 +309,7 @@ fn budgets_track_your_share_for_the_month() {
         }}));
     };
     spend("2026-12-01", "dining", "USD", 4_000);
-    spend("2026-12-31", "dining", "INR", 840_000); // $100 at the default rate of 84
+    spend("2026-12-31", "dining", "INR", 929_500); // $100 at the default rate of 92.95
     spend("2026-12-10", "fuel", "USD", 2_000);
     spend("2026-11-30", "dining", "USD", 90_000);
 

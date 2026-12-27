@@ -157,6 +157,8 @@ data class AppSettings(
     @SerialName("app_lock_enabled") val appLockEnabled: Boolean = false,
     @SerialName("reminders_enabled") val remindersEnabled: Boolean = true,
     @SerialName("reminder_interval_hours") val reminderIntervalHours: Int = 24,
+    /** Show balances in several currencies as one amount in the main one. */
+    @SerialName("single_currency") val singleCurrency: Boolean = false,
 )
 
 @Serializable
@@ -178,6 +180,8 @@ data class FxRatesSnapshot(
 data class CurrencyAmount(
     val currency: String,
     @SerialName("amount_minor") val amountMinor: Long,
+    /** Worked out with exchange rates. */
+    val approximate: Boolean = false,
 )
 
 @Serializable
@@ -434,6 +438,8 @@ data class DebtEdge(
     val currency: String,
     @SerialName("amount_minor") val amountMinor: Long,
     @SerialName("group_id") val groupId: String? = null,
+    /** Worked out with exchange rates. */
+    val approximate: Boolean = false,
 )
 
 @Serializable
@@ -443,12 +449,19 @@ data class MemberBalance(
     @SerialName("net_minor") val netMinor: Long,
     @SerialName("paid_minor") val paidMinor: Long,
     @SerialName("owed_minor") val owedMinor: Long,
-)
+    /** Worked out with exchange rates. */
+    val approximate: Boolean = false,
+) {
+    val net: CurrencyAmount get() = CurrencyAmount(currency, netMinor, approximate)
+}
 
 @Serializable
 data class FriendSummary(
     val user: User,
+    /** The real amounts, for settling. */
     @SerialName("balances_by_currency") val balancesByCurrency: List<CurrencyAmount> = emptyList(),
+    /** The same, or one amount in the main currency if that is what the person wants to see. */
+    @SerialName("shown_balances") val shownBalances: List<CurrencyAmount> = emptyList(),
     @SerialName("converted_net_minor") val convertedNetMinor: Long = 0,
     @SerialName("display_currency") val displayCurrency: String = "USD",
     @SerialName("shared_group_count") val sharedGroupCount: Int = 0,
@@ -471,6 +484,7 @@ data class GroupSummary(
 @Serializable
 data class GroupTotals(
     val currency: String,
+    val approximate: Boolean = false,
     @SerialName("spent_minor") val spentMinor: Long,
     @SerialName("you_paid_minor") val youPaidMinor: Long,
     @SerialName("your_share_minor") val yourShareMinor: Long,
@@ -494,6 +508,7 @@ data class GroupTotalsRequest(val id: String, val month: String? = null)
 data class FriendDetail(
     val user: User,
     @SerialName("balances_by_currency") val balancesByCurrency: List<CurrencyAmount> = emptyList(),
+    @SerialName("shown_balances") val shownBalances: List<CurrencyAmount> = emptyList(),
     @SerialName("converted_net_minor") val convertedNetMinor: Long = 0,
     @SerialName("display_currency") val displayCurrency: String = "USD",
     @SerialName("shared_groups") val sharedGroups: List<GroupSummary> = emptyList(),
@@ -512,7 +527,10 @@ data class GroupDetail(
     @SerialName("display_currency") val displayCurrency: String = "USD",
     @SerialName("raw_debts") val rawDebts: List<DebtEdge> = emptyList(),
     @SerialName("simplified_debts") val simplifiedDebts: List<DebtEdge> = emptyList(),
+    /** The real payments to make. */
     @SerialName("active_debts") val activeDebts: List<DebtEdge> = emptyList(),
+    /** The same, or in the main currency if that is what the person wants to see. */
+    @SerialName("shown_debts") val shownDebts: List<DebtEdge> = emptyList(),
     val expenses: List<Expense> = emptyList(),
     val settlements: List<Settlement> = emptyList(),
 )
@@ -670,13 +688,22 @@ data class UpdateSettingsRequest(
     @SerialName("app_lock_enabled") val appLockEnabled: Boolean? = null,
     @SerialName("reminders_enabled") val remindersEnabled: Boolean? = null,
     @SerialName("reminder_interval_hours") val reminderIntervalHours: Int? = null,
+    @SerialName("single_currency") val singleCurrency: Boolean? = null,
 )
 
 @Serializable
-data class UpdateFxRateRequest(
+data class SetExchangeRateRequest(
     val currency: String,
-    @SerialName("rate_per_usd") val ratePerUsd: Double,
+    /** What one unit is worth in the main currency. */
+    val worth: Double,
 )
+
+/** [rates] are units of each currency for one US dollar, as rate services give them. */
+@Serializable
+data class SetLiveRatesRequest(val rates: Map<String, Double>)
+
+@Serializable
+data class ExchangeRate(val currency: String, val name: String, val worth: Double)
 
 @Serializable
 data class ConvertAmountRequest(

@@ -2,19 +2,20 @@ import { useRef, useState } from "preact/hooks";
 import { addDueBills, run, useQuery } from "../engine.ts";
 import { currencyLabel } from "../format.ts";
 import { Icon, type IconName } from "../icons.tsx";
+import { RATES_BY, todaysRates } from "../rates.ts";
 import { deleteAllReceipts } from "../receipts.ts";
 import { download, shareText } from "../share-out.ts";
-import { signIn, signOut } from "../sign-in.ts";
+import { deleteAccount, signIn, signOut } from "../sign-in.ts";
 import { account, overallStatus, sharingAvailable, unsaved } from "../sync.ts";
-import type { Bootstrap, ExportFile, ThemeMode, User } from "../types.ts";
+import type { Bootstrap, ExchangeRate, ExportFile, Settings, ThemeMode, User } from "../types.ts";
 import {
   Avatar, Button, Card, Chevron, Choices, Confirm, Dialog, ErrorBanner, Field, Page, PersonFields, personForm, Row, say, Section,
-  Tile, useAttempt,
+  SwitchRow, Tile, useAttempt,
 } from "../ui.tsx";
 import { InstallCard } from "./install-card.tsx";
 import { savingState } from "./sharing.tsx";
 
-type Open = "profile" | "sign-out" | "currency" | "rates" | "sample" | "erase" | "really-erase" | { restore: string } | null;
+type Open = "profile" | "sign-out" | "delete" | "currency" | "rates" | "sample" | "erase" | "really-erase" | { restore: string } | null;
 
 export function Account() {
   const { current_user: me, settings } = useQuery<Bootstrap>("get_bootstrap");
@@ -87,7 +88,11 @@ export function Account() {
             icon="payments" title="Main currency" subtitle={`Totals are shown in ${currencyLabel(settings.default_currency)}`}
             onClick={() => setOpen("currency")}
           />
-          <Setting icon="currency_exchange" title="Exchange rates" subtitle="Set by you, not updated online" onClick={() => setOpen("rates")} />
+          <Setting icon="currency_exchange" title="Exchange rates" subtitle={`What others are worth in ${settings.default_currency}, set by you`} onClick={() => setOpen("rates")} />
+          <SwitchRow
+            title="Show balances in one currency" subtitle={`Everything in ${currencyLabel(settings.default_currency)}, at your exchange rates`}
+            checked={settings.single_currency} onChange={(single_currency) => attempt(() => run("update_settings", { single_currency }))}
+          />
         </Card>
       </Section>
       <Section title="App">
@@ -109,6 +114,12 @@ export function Account() {
               <Setting icon="science" title="Load sample data" subtitle="Replaces what is in this browser" onClick={() => setOpen("sample")} />
               <Row title="Erase everything" danger leading={<Tile icon="delete_forever" danger />} onClick={() => setOpen("erase")} />
             </>
+          )}
+          {user && (
+            <Row
+              title={busy ? "One moment" : "Delete account"} danger leading={<Tile icon="delete_forever" danger />}
+              onClick={() => setOpen("delete")}
+            />
           )}
         </Card>
         <Card>
@@ -147,6 +158,18 @@ export function Account() {
             void attempt(async () => {
               await signOut();
               say("Signed out");
+            });
+          }}
+        />
+      )}
+      {open === "delete" && (
+        <Confirm
+          title="Delete your account?" confirm="Continue with Google" onClose={close}
+          message="Your friends, expenses, budgets and any group only you use are deleted everywhere, and this cannot be undone. In groups you share, the others keep the expenses and your name, so that their balances still add up. Save a backup first if you might need it. Google asks you to choose your account once more."
+          onConfirm={() => {
+            close();
+            void attempt(async () => {
+              if (await deleteAccount()) say("Your account is deleted");
             });
           }}
         />
@@ -222,16 +245,22 @@ function CurrencyDialog({ onClose }: { onClose: () => void }) {
 }
 
 function RatesDialog({ onClose }: { onClose: () => void }) {
-  const { currencies, fx_rates } = useQuery<Bootstrap>("get_bootstrap");
+  const { default_currency: main } = useQuery<Settings>("get_settings");
+  const rates = useQuery<ExchangeRate[]>("list_exchange_rates");
   const [typed, setTyped] = useState<Record<string, string>>({});
-  const { error, attempt } = useAttempt();
-  const codes = [...new Set([...Object.keys(fx_rates.rates), ...currencies.map((currency) => currency.code)])].sort();
+  const { error, busy, attempt } = useAttempt();
+  const update = () =>
+    attempt(async () => {
+      run("set_live_rates", { rates: await todaysRates() });
+      setTyped({});
+      say("These are today's rates");
+    });
   const save = () =>
     attempt(() => {
       for (const [currency, text] of Object.entries(typed)) {
-        const rate = Number(text);
-        if (!(rate > 0)) throw new Error(`Enter a rate above 0 for ${currency}.`);
-        run("update_fx_rate", { currency, rate_per_usd: rate });
+        const worth = Number(text);
+        if (!(worth > 0)) throw new Error(`Enter what 1 ${currency} is worth in ${main}.`);
+        run("set_exchange_rate", { currency, worth });
       }
       onClose();
     });
@@ -242,20 +271,22 @@ function RatesDialog({ onClose }: { onClose: () => void }) {
         <Button onClick={save} disabled={Object.keys(typed).length === 0}>Save</Button>
       </>
     }>
-      <p>How much of each currency equals 1 US dollar. Used only to add up totals across currencies.</p>
+      <p>What each currency is worth in {currencyLabel(main)}. Used to add up different currencies, never to change what was paid.</p>
       <ErrorBanner message={error} />
-      {codes.filter((code) => code !== "USD").map((code) => (
-        <label key={code} class="pick">
-          <b class="symbol">{code}</b>
-          <span />
+      <Button secondary icon="currency_exchange" onClick={update} disabled={busy}>{busy ? "One moment" : "Get today's rates"}</Button>
+      {rates.map(({ currency, name, worth }) => (
+        <label key={currency} class="pick">
+          <b class="symbol">{currency}</b>
+          <span class="muted small">{name}</span>
           <span class="small-input wide">
             <input
-              aria-label={`${code} for 1 US dollar`} inputMode="decimal" value={typed[code] ?? String(fx_rates.rates[code] ?? "")}
-              onInput={(event) => setTyped({ ...typed, [code]: event.currentTarget.value })}
+              aria-label={`1 ${currency} in ${main}`} inputMode="decimal" value={typed[currency] ?? String(Number(worth.toPrecision(5)))}
+              onInput={(event) => setTyped({ ...typed, [currency]: event.currentTarget.value })}
             />
           </span>
         </label>
       ))}
+      <p class="small">Today's rates by <a href={RATES_BY.url} target="_blank" rel="noreferrer">{RATES_BY.name}</a>. You can change any of them.</p>
     </Dialog>
   );
 }

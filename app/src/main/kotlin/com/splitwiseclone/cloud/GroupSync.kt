@@ -8,6 +8,7 @@ import com.splitwiseclone.bridge.SharedGroupPreview
 import com.splitwiseclone.bridge.SharedRecord
 import com.splitwiseclone.bridge.SharedRecordKind
 import com.splitwiseclone.bridge.SplitwiseEngine
+import com.splitwiseclone.bridge.UpdateProfileRequest
 import com.splitwiseclone.bridge.UseAccountRequest
 import com.splitwiseclone.bridge.User
 import kotlinx.coroutines.Job
@@ -342,6 +343,26 @@ class GroupSync(private val engine: SplitwiseEngine, private val cloud: GroupClo
     suspend fun hasUnsaved(): Boolean =
         engine.listGroupsToLeave().getOrDefault(emptyList()).isNotEmpty() ||
             refreshGroups().any { !it.online || engine.sharedChanges(it.groupId).getOrDefault(emptyList()).isNotEmpty() }
+
+    /** Deletes the account and everything only it has, and empties this phone. False when the user changed their mind. */
+    suspend fun deleteAccount(activity: Activity): Result<Boolean> {
+        val cloud = cloud ?: return notSetUp()
+        val isSure = cloud.confirm(activity).getOrElse { return Result.failure(it) }
+        val session = openSession()
+        if (!isSure || session == null) return Result.success(false)
+        return withContext(NonCancellable) {
+            // The others in a group keep the expenses and a name to go with them, and need nothing else.
+            engine.updateProfile(UpdateProfileRequest(upiId = ""))
+            if (!askAndSend(session) || hasUnsaved()) {
+                val message = "No connection, so nothing was deleted. Check your internet and try again."
+                return@withContext Result.failure(IOException(message))
+            }
+            // Nothing else may be sent meanwhile, or it would be back the next moment.
+            rounds.withLock {
+                session.store.erase().fold(onSuccess = { cloud.deleteUser() }, onFailure = { Result.failure(it) })
+            }.fold(onSuccess = { signOut().map { true } }, onFailure = { Result.failure(it) })
+        }
+    }
 
     /** Empties this phone. The account keeps what is online. */
     suspend fun signOut(): Result<Unit> = withContext(NonCancellable) {

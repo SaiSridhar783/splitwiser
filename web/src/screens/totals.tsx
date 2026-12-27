@@ -1,6 +1,6 @@
 import { useState } from "preact/hooks";
 import { useQuery } from "../engine.ts";
-import { firstName, money, monthTitle, nameOf, type People, today } from "../format.ts";
+import { firstName, money, monthTitle, nameOf, type People, shown, today } from "../format.ts";
 import { link } from "../router.ts";
 import type { GroupDetail, GroupTotals } from "../types.ts";
 import { Avatar, Card, Choices, Chevron, Empty, personColor, Row, SplitBar, Tile } from "../ui.tsx";
@@ -43,7 +43,7 @@ function CurrencyTotals({ totals, people }: { totals: GroupTotals; people: Peopl
     <Card>
       <div class="summary">
         <p class="muted">Total group spending</p>
-        <p class="big-number">{amount(totals.spent_minor)}</p>
+        <p class="big-number">{shown({ ...totals, amount_minor: totals.spent_minor })}</p>
         <SplitBar
           parts={payers.map((member) => ({
             id: member.user_id, amount: member.paid_minor, color: personColor(people.get(member.user_id)?.avatar_color),

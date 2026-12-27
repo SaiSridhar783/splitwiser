@@ -171,13 +171,17 @@ test("deleting the account leaves nothing online but what others share", async (
   expect(server.recordsOf(own).length).toBeGreaterThan(0);
 
   server.goOffline();
-  expect(eraseAccount()).rejects.toThrow("nothing was deleted");
+  const deleted: string[] = [];
+  const deleteUser = async () => void deleted.push("asha");
+  expect(eraseAccount(deleteUser)).rejects.toThrow("nothing was deleted");
   await settle();
   server.offline = false;
   await settle();
   expect(server.recordsOf("account asha").length).toBeGreaterThan(0);
 
-  await eraseAccount();
+  expect(deleted).toEqual([]);
+  await eraseAccount(deleteUser);
+  expect(deleted).toEqual(["asha"]);
   // Whatever still happens before the device is emptied must not put anything back.
   run("add_expense", cost(trip.id, "u_self", 1_000, trip.member_ids));
   await settle();

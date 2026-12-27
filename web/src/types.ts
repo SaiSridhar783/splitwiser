@@ -23,11 +23,15 @@ export interface User {
 export interface Settings {
   default_currency: string;
   theme_mode: ThemeMode;
+  /** Show balances in several currencies as one amount in the main one. */
+  single_currency: boolean;
 }
 
 export interface CurrencyInfo { code: string; name: string; symbol: string; minor_units: number }
-export interface CurrencyAmount { currency: string; amount_minor: number }
-export interface FxRates { base_currency: string; rates: Record<string, number>; updated_at: string }
+/** `approximate` when it was worked out with exchange rates. */
+export interface CurrencyAmount { currency: string; amount_minor: number; approximate?: boolean }
+/** What one unit of a currency is worth in the main one. */
+export interface ExchangeRate { currency: string; name: string; worth: number }
 
 export interface Group {
   id: string;
@@ -109,18 +113,22 @@ export interface RecurringRule {
   active: boolean;
 }
 
-export interface DebtEdge { from_user_id: string; to_user_id: string; currency: string; amount_minor: number }
+export interface DebtEdge extends CurrencyAmount { from_user_id: string; to_user_id: string }
 export interface MemberBalance {
   user_id: string;
   currency: string;
   net_minor: number;
   paid_minor: number;
   owed_minor: number;
+  approximate?: boolean;
 }
 
 export interface FriendSummary {
   user: User;
+  /** The real amounts, for settling. */
   balances_by_currency: CurrencyAmount[];
+  /** The same, or one amount in the main currency if that is what the person wants to see. */
+  shown_balances: CurrencyAmount[];
   converted_net_minor: number;
   display_currency: string;
   shared_group_count: number;
@@ -148,6 +156,7 @@ export interface GroupSummary {
 /** One currency of a group, over a month or since the start. */
 export interface GroupTotals {
   currency: string;
+  approximate: boolean;
   spent_minor: number;
   you_paid_minor: number;
   your_share_minor: number;
@@ -167,6 +176,8 @@ export interface GroupDetail {
   raw_debts: DebtEdge[];
   simplified_debts: DebtEdge[];
   active_debts: DebtEdge[];
+  /** See {@link FriendSummary.shown_balances}. */
+  shown_debts: DebtEdge[];
   expenses: Expense[];
   settlements: Settlement[];
 }
@@ -183,7 +194,6 @@ export interface Bootstrap {
   current_user: User;
   settings: Settings;
   currencies: CurrencyInfo[];
-  fx_rates: FxRates;
   friends: FriendSummary[];
   groups: GroupSummary[];
   balances: Balances;

@@ -21,7 +21,10 @@ interface SplitwiseEngine {
     // Currencies & FX
     suspend fun listCurrencies(): Result<List<CurrencyInfo>>
     suspend fun getFxRates(): Result<FxRatesSnapshot>
-    suspend fun updateFxRate(request: UpdateFxRateRequest): Result<FxRatesSnapshot>
+    /** What every other currency is worth in the main one. */
+    suspend fun listExchangeRates(): Result<List<ExchangeRate>>
+    suspend fun setExchangeRate(request: SetExchangeRateRequest): Result<List<ExchangeRate>>
+    suspend fun setLiveRates(request: SetLiveRatesRequest): Result<List<ExchangeRate>>
     suspend fun convertAmount(request: ConvertAmountRequest): Result<ConvertAmountResponse>
 
     // Friends

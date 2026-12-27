@@ -81,7 +81,8 @@ pub enum EngineCommand { ... }
   "theme_mode": "system",
   "app_lock_enabled": false,
   "reminders_enabled": true,
-  "reminder_interval_hours": 24
+  "reminder_interval_hours": 24,
+  "single_currency": false
 }
 ```
 
@@ -99,6 +100,12 @@ pub enum EngineCommand { ... }
 ```json
 { "currency": "USD", "amount_minor": 1234 }
 ```
+
+With `single_currency` on, balances in several currencies are shown as one amount in the main currency, converted at the
+exchange rates. `CurrencyAmount`, `DebtEdge`, `MemberBalance` and `GroupTotals` then carry `"approximate": true`. This changes
+`shown_balances`, `shown_debts`, `member_balances`, `get_group_totals`, and in `GroupSummary` also `your_debts`,
+`your_balances_by_currency` and `total_spent_by_currency`. Everything used for settling stays exact: `balances_by_currency`
+of a friend, `active_debts`, `raw_debts`, `simplified_debts` and `get_simplified_debts`.
 
 ### `Group`
 ```json
@@ -281,6 +288,7 @@ For friend balances (relative to current user): positive `net_minor` = friend ow
 {
   "user": User,
   "balances_by_currency": [{ "currency": "USD", "amount_minor": 1500 }],
+  "shown_balances": [{ "currency": "INR", "amount_minor": 139425, "approximate": true }],
   "converted_net_minor": 1500,
   "display_currency": "USD",
   "shared_group_count": 1
@@ -292,6 +300,7 @@ For friend balances (relative to current user): positive `net_minor` = friend ow
 {
   "user": User,
   "balances_by_currency": [{ "currency": "USD", "amount_minor": 1500 }],
+  "shown_balances": [{ "currency": "INR", "amount_minor": 139425, "approximate": true }],
   "converted_net_minor": 1500,
   "display_currency": "USD",
   "shared_groups": [GroupSummary],
@@ -343,6 +352,7 @@ For friend balances (relative to current user): positive `net_minor` = friend ow
   "raw_debts": [DebtEdge],
   "simplified_debts": [DebtEdge],
   "active_debts": [DebtEdge],
+  "shown_debts": [DebtEdge],
   "expenses": [Expense],
   "settlements": [Settlement]
 }
@@ -520,10 +530,12 @@ Rules the engine keeps:
 | `get_profile` | *(omit)* | `User` |
 | `update_profile` | `{ name?, email?, phone?, upi_id?, avatar_color? }` | `User` |
 | `get_settings` | *(omit)* | `AppSettings` |
-| `update_settings` | `{ default_currency?, theme_mode?, app_lock_enabled?, reminders_enabled?, reminder_interval_hours? }` | `AppSettings` |
+| `update_settings` | `{ default_currency?, theme_mode?, app_lock_enabled?, reminders_enabled?, reminder_interval_hours?, single_currency? }` | `AppSettings` |
 | `list_currencies` | *(omit)* | `Vec<CurrencyInfo>` |
 | `get_fx_rates` | *(omit)* | `FxRatesSnapshot` |
-| `update_fx_rate` | `{ currency, rate_per_usd }` | `FxRatesSnapshot` |
+| `list_exchange_rates` | *(omit)* | `Vec<{ currency, name, worth }>`: what one unit of every other currency is worth in the main one |
+| `set_exchange_rate` | `{ currency, worth }` | The same list. The worth of all other currencies stays as it is |
+| `set_live_rates` | `{ rates: { code: units per US dollar } }` | The same list. Refused as a whole unless every supported currency is there |
 | `convert_amount` | `{ amount_minor, from_currency, to_currency }` | `ConvertAmountResponse` |
 | `list_friends` | *(omit)* | `Vec<FriendSummary>` |
 | `get_friend_detail` | `{ id }` | `FriendDetail` |
@@ -532,7 +544,7 @@ Rules the engine keeps:
 | `remove_friend` | `{ id }` | `DeleteAck` |
 | `list_groups` | `{ include_archived?: bool }` | `Vec<GroupSummary>` |
 | `get_group_detail` | `{ id }` | `GroupDetail` |
-| `get_group_totals` | `{ id, month?: "YYYY-MM" }` | `Vec<GroupTotals>`, one per currency; everything since the start without `month` |
+| `get_group_totals` | `{ id, month?: "YYYY-MM" }` | `Vec<GroupTotals>`, one per currency, or one in all with `single_currency`; everything since the start without `month` |
 | `create_group` | `{ name, group_type, member_ids, simplify_debts?: bool, default_split_mode?: SplitMode, default_currency?: String }` | `Group` |
 | `update_group` | `{ id, name?, group_type?, simplify_debts?, default_split_mode?, default_currency? }` | `Group` |
 | `archive_group` | `{ id, archived: bool }` | `Group` |

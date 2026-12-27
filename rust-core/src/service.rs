@@ -106,6 +106,7 @@ impl SplitwiseService {
             EngineCommand::GetFxRates => to_value(self.state.fx_rates.clone()),
             EngineCommand::ListExchangeRates => to_value(self.list_exchange_rates()),
             EngineCommand::SetExchangeRate(req) => to_value(self.set_exchange_rate(&req)?),
+            EngineCommand::SetLiveRates(req) => to_value(self.set_live_rates(&req)?),
             EngineCommand::ConvertAmount(req) => to_value(convert_minor(
                 req.amount_minor,
                 &req.from_currency,
@@ -470,6 +471,24 @@ impl SplitwiseService {
             } else {
                 rates.insert(info.code.clone(), of_main / req.worth);
             }
+            state.fx_rates.updated_at = now_rfc3339();
+            Ok(())
+        })?;
+        Ok(self.list_exchange_rates())
+    }
+
+    /// Takes over the rates of a rate service. All of them or none, so that they stay in proportion.
+    fn set_live_rates(&mut self, req: &SetLiveRatesRequest) -> Result<Vec<ExchangeRate>, CoreError> {
+        let mut rates = BTreeMap::new();
+        for currency in supported_currencies() {
+            let rate = req.rates.get(&currency.code).copied().filter(|rate| (1e-9..=1e9).contains(rate));
+            rates.insert(currency.code, rate.ok_or_else(|| CoreError::InvalidInput("These rates are incomplete, so yours were kept".to_string()))?);
+        }
+        if rates.get(BASE_CURRENCY) != Some(&1.0) {
+            return Err(CoreError::InvalidInput("These rates are not for the US dollar, so yours were kept".to_string()));
+        }
+        self.change(|state| {
+            state.fx_rates.rates.extend(rates);
             state.fx_rates.updated_at = now_rfc3339();
             Ok(())
         })?;

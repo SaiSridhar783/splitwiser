@@ -1,7 +1,7 @@
 import { signal } from "@preact/signals";
 import type { ButtonHTMLAttributes, ComponentChildren, InputHTMLAttributes } from "preact";
 import { useEffect, useId, useRef, useState } from "preact/hooks";
-import { currencyCodes, currencyLabel, friendlyDate, initials, money } from "./format.ts";
+import { currencyCodes, currencyLabel, friendlyDate, initials, shown } from "./format.ts";
 import { Icon, type IconName } from "./icons.tsx";
 import { back } from "./router.ts";
 import type { CurrencyAmount, CurrencyInfo, User } from "./types.ts";
@@ -163,7 +163,7 @@ export function Balance({ minor, currency, positive = "owes you", negative = "yo
   return (
     <span class={large ? "balance large" : "balance"}>
       {minor !== 0 && (
-        <span class={`amount ${tone}`}>{approximate && "≈ "}{money(minor, currency, { absolute: true })}</span>
+        <span class={`amount ${tone}`}>{shown({ currency, amount_minor: minor, approximate })}</span>
       )}
       <span class={minor === 0 && large ? "balance-headline" : "balance-label"}>
         {minor > 0 ? positive : minor < 0 ? negative : zero}
@@ -172,7 +172,7 @@ export function Balance({ minor, currency, positive = "owes you", negative = "yo
   );
 }
 
-/** One line per currency; "settled up" when nothing is open. */
+/** One line per amount; "settled up" when nothing is open. */
 export function Balances({ balances, fallback, ...labels }: {
   balances: CurrencyAmount[];
   fallback: string;
@@ -182,10 +182,14 @@ export function Balances({ balances, fallback, ...labels }: {
   large?: boolean;
 }) {
   const open = balances.filter((balance) => balance.amount_minor !== 0);
+  if (balances.some((balance) => balance.approximate)) labels.zero = "about even";
   return (
     <span class="balances">
-      {(open.length ? open : [{ currency: fallback, amount_minor: 0 }]).map((balance) => (
-        <Balance key={balance.currency} minor={balance.amount_minor} currency={balance.currency} {...labels} />
+      {(open.length ? open : [{ currency: fallback, amount_minor: 0, approximate: false }]).map((balance) => (
+        <Balance
+          key={balance.currency} minor={balance.amount_minor} currency={balance.currency} approximate={balance.approximate}
+          {...labels}
+        />
       ))}
     </span>
   );
@@ -202,7 +206,7 @@ export function RowBalance({ balances, converted, display, positive }: {
   if (open.length > 1) {
     return <Balance minor={converted} currency={display} positive={positive} zero="about even" approximate />;
   }
-  return <Balance minor={open[0]?.amount_minor ?? 0} currency={open[0]?.currency ?? display} positive={positive} />;
+  return <Balances balances={balances} fallback={display} positive={positive} />;
 }
 
 /** Explains the ≈ of a {@link RowBalance}. */
