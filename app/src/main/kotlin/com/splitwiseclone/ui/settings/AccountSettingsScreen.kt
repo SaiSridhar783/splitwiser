@@ -558,8 +558,20 @@ fun AccountSettingsScreen(
                             },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 20.dp),
+                        modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 20.dp),
                     )
+                    // Both pages are on the website, which there is none of without a Firebase project.
+                    if (BuildConfig.FIREBASE_PROJECT.isNotEmpty()) {
+                        val uriHandler = LocalUriHandler.current
+                        Row(Modifier.padding(horizontal = 4.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                            listOf("Privacy policy" to "privacy", "Terms" to "terms").forEach { (title, page) ->
+                                TextButton(
+                                    onClick = { uriHandler.openUri("https://${BuildConfig.FIREBASE_PROJECT}.firebaseapp.com/$page.html") },
+                                    contentPadding = PaddingValues(0.dp),
+                                ) { Text(title) }
+                            }
+                        }
+                    }
                 }
             }
             if (state.isLoading || state.isBusy) BusyIndicator(blocking = state.isBusy)

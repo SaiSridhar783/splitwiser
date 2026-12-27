@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Only used for groups the user chooses to share -->
+    <!-- For signing in, keeping the account's data online, and today's exchange rates when asked for -->
     <uses-permission android:name="android.permission.INTERNET" />
 
     <!-- Optional biometric lock and recurring expense notifications -->
