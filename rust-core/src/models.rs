@@ -331,6 +331,9 @@ pub struct AppSettings {
     pub app_lock_enabled: bool,
     pub reminders_enabled: bool,
     pub reminder_interval_hours: u32,
+    /// Show balances in several currencies as one amount in the main one.
+    #[serde(default)]
+    pub single_currency: bool,
 }
 
 impl Default for AppSettings {
@@ -341,6 +344,7 @@ impl Default for AppSettings {
             app_lock_enabled: false,
             reminders_enabled: true,
             reminder_interval_hours: 24,
+            single_currency: false,
         }
     }
 }
@@ -364,6 +368,9 @@ pub struct FxRatesSnapshot {
 pub struct CurrencyAmount {
     pub currency: String,
     pub amount_minor: i64,
+    /// Worked out with exchange rates.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub approximate: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -597,6 +604,9 @@ pub struct DebtEdge {
     pub currency: String,
     pub amount_minor: i64,
     pub group_id: Option<String>,
+    /// Worked out with exchange rates.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub approximate: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -606,12 +616,18 @@ pub struct MemberBalance {
     pub net_minor: i64,
     pub paid_minor: i64,
     pub owed_minor: i64,
+    /// Worked out with exchange rates.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub approximate: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FriendSummary {
     pub user: User,
+    /// The real amounts, for settling.
     pub balances_by_currency: Vec<CurrencyAmount>,
+    /// The same, or one amount in the main currency if that is what the person wants to see.
+    pub shown_balances: Vec<CurrencyAmount>,
     pub converted_net_minor: i64,
     pub display_currency: String,
     pub shared_group_count: usize,
@@ -631,9 +647,11 @@ pub struct GroupSummary {
 }
 
 /// What happened in a group in one currency, over one month or since the start.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct GroupTotals {
     pub currency: String,
+    /// Several currencies added up at the exchange rates.
+    pub approximate: bool,
     pub spent_minor: i64,
     pub you_paid_minor: i64,
     pub your_share_minor: i64,
@@ -643,6 +661,17 @@ pub struct GroupTotals {
     pub balance_change_minor: i64,
     /// Everyone who paid or shared something, largest payer first.
     pub members: Vec<MemberTotals>,
+}
+
+impl GroupTotals {
+    pub fn sort_members(&mut self) {
+        self.members.sort_by(|a, b| b.paid_minor.cmp(&a.paid_minor).then(b.share_minor.cmp(&a.share_minor)));
+    }
+
+    pub fn work_out_balance_change(&mut self) {
+        self.balance_change_minor =
+            self.you_paid_minor - self.your_share_minor + self.payments_made_minor - self.payments_received_minor;
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -656,6 +685,8 @@ pub struct MemberTotals {
 pub struct FriendDetail {
     pub user: User,
     pub balances_by_currency: Vec<CurrencyAmount>,
+    /// See [`FriendSummary::shown_balances`].
+    pub shown_balances: Vec<CurrencyAmount>,
     pub converted_net_minor: i64,
     pub display_currency: String,
     pub shared_groups: Vec<GroupSummary>,
@@ -674,7 +705,10 @@ pub struct GroupDetail {
     pub display_currency: String,
     pub raw_debts: Vec<DebtEdge>,
     pub simplified_debts: Vec<DebtEdge>,
+    /// The real payments to make.
     pub active_debts: Vec<DebtEdge>,
+    /// The same, or in the main currency if that is what the person wants to see.
+    pub shown_debts: Vec<DebtEdge>,
     pub expenses: Vec<Expense>,
     pub settlements: Vec<Settlement>,
 }
@@ -972,12 +1006,22 @@ pub struct UpdateSettingsRequest {
     pub reminders_enabled: Option<bool>,
     #[serde(default)]
     pub reminder_interval_hours: Option<u32>,
+    #[serde(default)]
+    pub single_currency: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
-pub struct UpdateFxRateRequest {
+pub struct SetExchangeRateRequest {
     pub currency: String,
-    pub rate_per_usd: f64,
+    /// What one unit is worth in the main currency.
+    pub worth: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ExchangeRate {
+    pub currency: String,
+    pub name: String,
+    pub worth: f64,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1444,7 +1488,9 @@ pub enum EngineCommand {
 
     ListCurrencies,
     GetFxRates,
-    UpdateFxRate(UpdateFxRateRequest),
+    /// What every other currency is worth in the main one.
+    ListExchangeRates,
+    SetExchangeRate(SetExchangeRateRequest),
     ConvertAmount(ConvertAmountRequest),
 
     ListFriends,

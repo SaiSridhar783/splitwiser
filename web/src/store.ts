@@ -1,6 +1,6 @@
 import {
-  collection, deleteDoc, doc, type DocumentReference, type DocumentSnapshot, type Firestore, FirestoreError, getDocFromServer,
-  getDocsFromServer, onSnapshot, orderBy, query, runTransaction, serverTimestamp, setDoc, Timestamp, where, writeBatch,
+  collection, type CollectionReference, deleteDoc, doc, type DocumentReference, type DocumentSnapshot, type Firestore, FirestoreError, getDocFromServer,
+  getDocsFromServer, onSnapshot, orderBy, type Query, query, runTransaction, serverTimestamp, setDoc, Timestamp, where, writeBatch,
 } from "firebase/firestore";
 import { type Batch, type Cloud, NotAllowed, PERSONAL } from "./sync.ts";
 import type { SharedRecord } from "./types.ts";
@@ -32,9 +32,37 @@ export function storeOf(db: Firestore, uid: string): Cloud {
     if (old) batch.delete(inviteAt(old));
     if (invite) batch.set(inviteAt(invite), { group: code });
     // Opening a link already lets someone look. Whoever left it at that goes with the link.
-    const { docs } = await reconnecting(() => getDocsFromServer(people(code)));
-    for (const entry of docs) if (entry.get("member") == null && entry.id !== uid) batch.delete(entry.ref);
+    for (const entry of await readAll(people(code))) if (entry.get("member") == null && entry.id !== uid) batch.delete(entry.ref);
     await batch.commit();
+  };
+
+  /** Deletes everything in a collection, a few at a time. */
+  const wipe = async (target: CollectionReference) => {
+    const all = await online(() => readAll(target));
+    for (let at = 0; at < all.length; at += PARALLEL_WRITES) {
+      await online(() => Promise.all(all.slice(at, at + PARALLEL_WRITES).map((entry) => deleteDoc(entry.ref))));
+    }
+  };
+
+  const isAlone = async (code: string) =>
+    (await online(() => readAll(people(code)))).every((entry) => entry.id === uid || entry.get("member") == null);
+
+  const leave = async (code: string) => {
+    try {
+      if (await isAlone(code)) {
+        // Without a link nobody else can come in while the group is being deleted.
+        if ((await online(() => read(groupAt(code)))).exists()) await online(() => setInvite(code, null));
+        if (await isAlone(code)) {
+          await wipe(collection(db, "groups", code, "records"));
+          await online(() => deleteDoc(groupAt(code)));
+        }
+      }
+      await online(() => deleteDoc(me(code)));
+    } catch (problem) {
+      // Taken out already.
+      if (!(problem instanceof NotAllowed)) throw problem;
+    }
+    await online(() => deleteDoc(doc(mine, code)));
   };
 
   return {
@@ -81,18 +109,14 @@ export function storeOf(db: Firestore, uid: string): Cloud {
         await batch.commit();
       }),
     isIn: async (code) => (await online(() => read(me(code)))).exists(),
-    leave: (code) =>
-      online(async () => {
-        await deleteDoc(me(code)).catch((error) => {
-          // Taken out already.
-          if (codeOf(error) !== "permission-denied") throw error;
-        });
-        await deleteDoc(doc(mine, code));
-      }),
+    leave,
+    erase: async () => {
+      for (const group of await online(() => readAll(mine))) await leave(group.id);
+      await wipe(records(PERSONAL));
+    },
     shutOut: (code, member) =>
       online(async () => {
-        const theirs = await reconnecting(() => getDocsFromServer(query(people(code), where("member", "==", member))));
-        const others = theirs.docs.filter((entry) => entry.id !== uid);
+        const others = (await readAll(query(people(code), where("member", "==", member)))).filter((entry) => entry.id !== uid);
         await Promise.all(others.map((entry) => deleteDoc(entry.ref)));
         if (others.length > 0) await setInvite(code, null);
       }),
@@ -110,6 +134,7 @@ export function storeOf(db: Firestore, uid: string): Cloud {
 const codeOf = (error: unknown) => (error as { code?: string }).code;
 
 const read = (target: DocumentReference) => reconnecting(() => getDocFromServer(target));
+const readAll = async (target: Query) => (await reconnecting(() => getDocsFromServer(target))).docs;
 
 /**
  * Phones cut the connection of a page in the background. Until Firestore has reconnected it turns every

@@ -14,6 +14,8 @@ service cloud.firestore {
       allow update: if isIn(code)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['invite'])
         && isInvite(request.resource.data.invite);
+      // The last one out takes the group along.
+      allow delete: if isIn(code);
 
       match /people/{uid} {
         // Anyone may ask whether they are still in the group themselves.
@@ -33,6 +35,7 @@ service cloud.firestore {
         allow create: if isIn(code) && isRecord(request.resource.data);
         // Only a newer version may replace an older one, whichever device it comes from.
         allow update: if isIn(code) && isRecord(request.resource.data) && request.resource.data.version > resource.data.version;
+        allow delete: if isIn(code);
       }
     }
 
@@ -54,7 +57,7 @@ service cloud.firestore {
           && isShort(request.resource.data.member);
       }
       match /records/{id} {
-        allow read: if isMe(uid);
+        allow read, delete: if isMe(uid);
         allow create: if isMe(uid) && isRecord(request.resource.data);
         allow update: if isMe(uid) && isRecord(request.resource.data) && request.resource.data.version > resource.data.version;
       }

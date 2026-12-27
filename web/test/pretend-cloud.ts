@@ -78,6 +78,16 @@ export class PretendServer {
       group.invite = invite;
       for (const [who, as] of group.people) if (as === null && who !== account) group.people.delete(who);
     };
+    const leave = (code: string) => {
+      const group = this.groups.get(code);
+      group?.people.delete(account);
+      if (group && [...group.people.values()].every((member) => member === null)) {
+        if (group.invite) this.invites.delete(group.invite);
+        this.groups.delete(code);
+        this.records.delete(code);
+      }
+      mine.delete(code);
+    };
     return {
       push: async (code, records) => {
         await reach(code);
@@ -121,8 +131,13 @@ export class PretendServer {
       },
       leave: async (code) => {
         await reach();
-        this.groups.get(code)?.people.delete(account);
-        mine.delete(code);
+        leave(code);
+        groupsChanged();
+      },
+      erase: async () => {
+        await reach();
+        for (const code of [...mine.keys()]) leave(code);
+        this.records.delete(placeOf(PERSONAL));
         groupsChanged();
       },
       shutOut: async (code, member) => {

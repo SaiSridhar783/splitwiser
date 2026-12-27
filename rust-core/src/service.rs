@@ -5,8 +5,7 @@ use crate::analytics::compute_insights;
 use crate::budgets::budget_statuses;
 use crate::categorize::suggest_category;
 use crate::currency::{
-    convert_minor, format_minor_amount, supported_currencies, validate_fx_rate,
-    validate_supported_currency,
+    convert_minor, format_minor_amount, supported_currencies, validate_supported_currency, BASE_CURRENCY,
 };
 use crate::debts::{
     build_upi_uri, compute_friend_balance_map, compute_member_balances, compute_raw_pairwise_debts,
@@ -15,6 +14,7 @@ use crate::debts::{
 use crate::export::{export_backup_json, export_csv, parse_and_validate_backup};
 use crate::itemized::compute_itemized_breakdown;
 use crate::models::*;
+use crate::one_currency::OneCurrency;
 use crate::quickadd::parse_quick_add;
 use crate::recurrence::collect_due_dates;
 use crate::sample_data::build_sample_state;
@@ -104,7 +104,8 @@ impl SplitwiseService {
 
             EngineCommand::ListCurrencies => to_value(supported_currencies()),
             EngineCommand::GetFxRates => to_value(self.state.fx_rates.clone()),
-            EngineCommand::UpdateFxRate(req) => to_value(self.update_fx_rate(req)?),
+            EngineCommand::ListExchangeRates => to_value(self.list_exchange_rates()),
+            EngineCommand::SetExchangeRate(req) => to_value(self.set_exchange_rate(&req)?),
             EngineCommand::ConvertAmount(req) => to_value(convert_minor(
                 req.amount_minor,
                 &req.from_currency,
@@ -429,18 +430,58 @@ impl SplitwiseService {
             }
             candidate.reminder_interval_hours = hours;
         }
+        if let Some(single) = req.single_currency {
+            candidate.single_currency = single;
+        }
         let prev = self.state.clone();
         self.state.settings = candidate.clone();
         self.persist_or_rollback(prev, candidate)
     }
 
-    fn update_fx_rate(&mut self, req: UpdateFxRateRequest) -> Result<FxRatesSnapshot, CoreError> {
-        let code = validate_fx_rate(&req.currency, req.rate_per_usd)?;
-        let prev = self.state.clone();
-        self.state.fx_rates.rates.insert(code, req.rate_per_usd);
-        self.state.fx_rates.updated_at = now_rfc3339();
-        let snapshot = self.state.fx_rates.clone();
-        self.persist_or_rollback(prev, snapshot)
+    fn list_exchange_rates(&self) -> Vec<ExchangeRate> {
+        let main = &self.state.settings.default_currency;
+        let rates = &self.state.fx_rates.rates;
+        let of_main = rates.get(main).copied().unwrap_or(1.0);
+        supported_currencies()
+            .into_iter()
+            .filter(|c| c.code != *main)
+            .filter_map(|c| Some(ExchangeRate { worth: of_main / rates.get(&c.code)?, currency: c.code, name: c.name }))
+            .collect()
+    }
+
+    /// Changes what one currency is worth in the main one, and leaves the worth of all others as it is.
+    fn set_exchange_rate(&mut self, req: &SetExchangeRateRequest) -> Result<Vec<ExchangeRate>, CoreError> {
+        let info = validate_supported_currency(&req.currency)?;
+        let main = self.state.settings.default_currency.clone();
+        if info.code == main {
+            return Err(CoreError::InvalidInput(format!("{main} is your main currency, so it needs no rate")));
+        }
+        if !(1e-9..=1e9).contains(&req.worth) {
+            return Err(CoreError::InvalidInput(format!("Enter what 1 {} is worth in {main}", info.code)));
+        }
+        self.change(|state| {
+            let rates = &mut state.fx_rates.rates;
+            // They are kept per dollar, so a new worth of the dollar moves all the others along with the main one.
+            let of_main = rates.get(&main).copied().unwrap_or(1.0);
+            if info.code == BASE_CURRENCY {
+                let factor = req.worth / of_main;
+                rates.iter_mut().filter(|(code, _)| *code != BASE_CURRENCY).for_each(|(_, rate)| *rate *= factor);
+                rates.insert(main.clone(), req.worth);
+            } else {
+                rates.insert(info.code.clone(), of_main / req.worth);
+            }
+            state.fx_rates.updated_at = now_rfc3339();
+            Ok(())
+        })?;
+        Ok(self.list_exchange_rates())
+    }
+
+    /// What to show for these amounts: each of them, or all as one.
+    fn shown(&self, amounts: &[CurrencyAmount]) -> Vec<CurrencyAmount> {
+        match OneCurrency::wanted(&self.state) {
+            Some(one) => one.amounts(amounts.to_vec()),
+            None => amounts.to_vec(),
+        }
     }
 
     // ========================================================================
@@ -477,6 +518,7 @@ impl SplitwiseService {
                     .count();
                 FriendSummary {
                     user: u.clone(),
+                    shown_balances: self.shown(&by_cur),
                     balances_by_currency: by_cur,
                     converted_net_minor: converted,
                     display_currency: display_currency.clone(),
@@ -554,6 +596,7 @@ impl SplitwiseService {
 
         Ok(FriendDetail {
             user: friend,
+            shown_balances: self.shown(&by_cur),
             balances_by_currency: by_cur,
             converted_net_minor: converted,
             display_currency,
@@ -807,12 +850,15 @@ impl SplitwiseService {
         let mut your_debts = debts.unwrap_or_default();
         your_debts.retain(|d| d.from_user_id == current_id || d.to_user_id == current_id);
         your_debts.sort_by_key(|d| std::cmp::Reverse(d.amount_minor));
+        if let Some(one) = OneCurrency::wanted(&self.state) {
+            your_debts = one.debts(&your_debts);
+        }
 
         GroupSummary {
             group: g.clone(),
             member_count: g.member_ids.len(),
-            total_spent_by_currency,
-            your_balances_by_currency,
+            total_spent_by_currency: self.shown(&total_spent_by_currency),
+            your_balances_by_currency: self.shown(&your_balances_by_currency),
             your_converted_net_minor,
             display_currency: display_currency.to_string(),
             expense_count: g_exp.len(),
@@ -828,16 +874,7 @@ impl SplitwiseService {
         };
         let mut by_currency: BTreeMap<&str, GroupTotals> = BTreeMap::new();
         fn of<'a, 'b>(all: &'b mut BTreeMap<&'a str, GroupTotals>, currency: &'a str) -> &'b mut GroupTotals {
-            all.entry(currency).or_insert_with(|| GroupTotals {
-                currency: currency.to_string(),
-                spent_minor: 0,
-                you_paid_minor: 0,
-                your_share_minor: 0,
-                payments_made_minor: 0,
-                payments_received_minor: 0,
-                balance_change_minor: 0,
-                members: Vec::new(),
-            })
+            all.entry(currency).or_insert_with(|| GroupTotals { currency: currency.to_string(), ..GroupTotals::default() })
         }
         fn member<'a>(totals: &'a mut GroupTotals, user_id: &str) -> &'a mut MemberTotals {
             let at = totals.members.iter().position(|m| m.user_id == user_id).unwrap_or_else(|| {
@@ -867,17 +904,18 @@ impl SplitwiseService {
         let mut all: Vec<GroupTotals> = by_currency.into_values().collect();
         for totals in &mut all {
             totals.members.retain(|m| m.paid_minor != 0 || m.share_minor != 0);
-            totals.members.sort_by(|a, b| b.paid_minor.cmp(&a.paid_minor).then(b.share_minor.cmp(&a.share_minor)));
+            totals.sort_members();
             if let Some(mine) = totals.members.iter().find(|m| m.user_id == me) {
                 totals.you_paid_minor = mine.paid_minor;
                 totals.your_share_minor = mine.share_minor;
             }
-            totals.balance_change_minor = totals.you_paid_minor - totals.your_share_minor
-                + totals.payments_made_minor
-                - totals.payments_received_minor;
+            totals.work_out_balance_change();
         }
         all.sort_by_key(|totals| std::cmp::Reverse(totals.spent_minor));
-        Ok(all)
+        Ok(match OneCurrency::wanted(&self.state) {
+            Some(one) => one.totals(all),
+            None => all,
+        })
     }
 
     fn get_group_detail(&self, group_id: &str) -> Result<GroupDetail, CoreError> {
@@ -929,6 +967,10 @@ impl SplitwiseService {
         } else {
             raw_debts.clone()
         };
+        let (member_balances, shown_debts) = match OneCurrency::wanted(&self.state) {
+            Some(one) => (one.members(member_balances), one.debts(&active_debts)),
+            None => (member_balances, active_debts.clone()),
+        };
 
         let mut expenses: Vec<Expense> = g_exp_refs.into_iter().cloned().collect();
         sort_expenses_desc(&mut expenses);
@@ -945,6 +987,7 @@ impl SplitwiseService {
             raw_debts,
             simplified_debts,
             active_debts,
+            shown_debts,
             expenses,
             settlements,
         })

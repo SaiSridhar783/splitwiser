@@ -71,6 +71,7 @@ pub fn compute_member_balances(
                 net_minor: net.get(&key).copied().unwrap_or(0) as i64,
                 paid_minor: paid.get(&key).copied().unwrap_or(0) as i64,
                 owed_minor: owed.get(&key).copied().unwrap_or(0) as i64,
+                approximate: false,
             }
         })
         .collect()
@@ -152,6 +153,7 @@ pub fn simplify_net_balances(
             currency: currency.to_string(),
             amount_minor: pay as i64,
             group_id: group_id.map(|g| g.to_string()),
+            approximate: false,
         });
 
         let c_rem = c_amt - pay;
@@ -228,6 +230,7 @@ pub fn compute_raw_pairwise_debts(
                 currency,
                 amount_minor: val as i64,
                 group_id: group_id.map(|g| g.to_string()),
+                approximate: false,
             });
         } else if val < 0 {
             edges.push(DebtEdge {
@@ -236,6 +239,7 @@ pub fn compute_raw_pairwise_debts(
                 currency,
                 amount_minor: (-val) as i64,
                 group_id: group_id.map(|g| g.to_string()),
+                approximate: false,
             });
         }
     }
@@ -361,6 +365,7 @@ pub fn map_to_currency_amounts(map: &BTreeMap<String, i128>) -> Vec<CurrencyAmou
         .map(|(currency, &amt)| CurrencyAmount {
             currency: currency.clone(),
             amount_minor: amt as i64,
+            approximate: false,
         })
         .collect()
 }

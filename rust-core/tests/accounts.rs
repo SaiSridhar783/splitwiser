@@ -141,7 +141,7 @@ fn looks_like(device: &mut SplitwiseService) -> Value {
     let expenses = sorted(list(call(device, "list_expenses", json!({ "include_deleted": true }))));
     json!({
         "me": boot["current_user"]["name"], "email": boot["current_user"]["email"], "upi": boot["current_user"]["upi_id"],
-        "currency": boot["settings"]["default_currency"], "rates": boot["fx_rates"]["rates"],
+        "currency": boot["settings"]["default_currency"], "single": boot["settings"]["single_currency"], "rates": boot["fx_rates"]["rates"],
         "friends": sorted(list(boot["friends"].clone())),
         "groups": sorted(list(call(device, "list_groups", json!({ "include_archived": true }))).iter().map(|g| json!([
             g["group"]["name"], g["group"]["is_archived"], g["your_balances_by_currency"], g["total_spent_by_currency"], g["member_count"]
@@ -177,7 +177,8 @@ fn filled(server: &mut Server) -> SplitwiseService {
     call(&mut phone, "set_budget", json!({ "amount_minor": 500_000, "currency": "INR" }));
     call(&mut phone, "update_profile", json!({ "upi_id": "asha@bank" }));
     call(&mut phone, "update_settings", json!({ "default_currency": "EUR" }));
-    call(&mut phone, "update_fx_rate", json!({ "currency": "INR", "rate_per_usd": 91.5 }));
+    call(&mut phone, "update_settings", json!({ "single_currency": true }));
+    call(&mut phone, "set_exchange_rate", json!({ "currency": "INR", "worth": 0.0101 }));
     phone
 }
 
@@ -285,7 +286,7 @@ fn removals_reach_the_other_device() {
     let budget = list(call(&mut phone, "list_budgets", json!({ "month": "2026-12" })))[0]["budget"]["id"].clone();
     call(&mut phone, "delete_budget", json!({ "id": budget }));
     let goa = list(call(&mut phone, "list_groups", json!({})))[0].clone();
-    let debt = list(goa["your_debts"].clone())[0].clone();
+    let debt = list(call(&mut phone, "get_simplified_debts", json!({ "group_id": goa["group"]["id"] })))[0].clone();
     call(&mut phone, "record_settlement", json!({
         "group_id": goa["group"]["id"], "from_user_id": debt["from_user_id"], "to_user_id": debt["to_user_id"],
         "amount_minor": debt["amount_minor"], "currency": "INR", "payment_method": "upi", "date": "2026-12-22"

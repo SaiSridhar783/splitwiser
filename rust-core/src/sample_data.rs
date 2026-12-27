@@ -698,11 +698,12 @@ pub fn build_sample_state() -> Result<AppState, CoreError> {
         recurring_rules,
         activities,
         settings: AppSettings {
-            default_currency: "USD".to_string(),
+            default_currency: "INR".to_string(),
             theme_mode: ThemeMode::System,
             app_lock_enabled: false,
             reminders_enabled: true,
             reminder_interval_hours: 24,
+            single_currency: false,
         },
         fx_rates: default_fx_rates(),
         shared_groups: Vec::new(),

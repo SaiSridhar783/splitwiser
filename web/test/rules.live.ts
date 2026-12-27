@@ -132,6 +132,8 @@ test("knowing a group's code is not enough", async () => {
   await refused(setDoc(doc(zoe.db, "groups", code), { owner: zoe.uid, invite: null }));
   await refused(setDoc(doc(zoe.db, "invites", newCode()), { group: code }));
   await refused(deleteDoc(doc(zoe.db, "groups", code, "people", asha.uid)));
+  await refused(deleteDoc(doc(zoe.db, "groups", code, "records", "e1")));
+  await refused(deleteDoc(doc(zoe.db, "groups", code)));
 });
 
 test("nothing can be listed or searched", async () => {
@@ -143,12 +145,11 @@ test("nothing can be listed or searched", async () => {
 test("people in a group cannot put others in it, or change who made it", async () => {
   await refused(setDoc(doc(asha.db, "groups", code, "people", zoe.uid), { member: "u_zoe" }));
   await refused(updateDoc(doc(asha.db, "groups", code), { owner: zoe.uid }));
-  await refused(deleteDoc(doc(asha.db, "groups", code)));
   // An invite has to be the group's own.
   await refused(setDoc(doc(asha.db, "invites", newCode()), { group: code }));
 });
 
-test("only newer versions replace older ones, and nothing is erased", async () => {
+test("only newer versions replace older ones", async () => {
   expect(await asha.cloud.push(code, [record("e1", 1)])).toHaveLength(0);
   expect(await asha.cloud.push(code, [record("e1", 2)])).toHaveLength(1);
   const target = doc(asha.db, "groups", code, "records", "e1");
@@ -157,7 +158,6 @@ test("only newer versions replace older ones, and nothing is erased", async () =
   await refused(setDoc(target, { ...content, version: 3, at: new Date(0) }));
   await refused(setDoc(target, { ...content, version: 3, at: serverTimestamp(), extra: 1 }));
   await refused(setDoc(target, { ...content, version: Date.now() * 2, at: serverTimestamp() }));
-  await refused(deleteDoc(target));
 });
 
 test("what is yours alone stays yours alone", async () => {
@@ -167,7 +167,51 @@ test("what is yours alone stays yours alone", async () => {
   await refused(getDocs(collection(rohan.db, "users", asha.uid, "records")));
   await refused(getDocs(collection(rohan.db, "users", asha.uid, "groups")));
   await refused(setDoc(doc(rohan.db, "users", asha.uid, "groups", code), { member: "u_x" }));
+  await refused(deleteDoc(doc(rohan.db, "users", asha.uid, "records", "profile")));
   await refused(setDoc(doc(rohan.db, "users", asha.uid, "records", "profile"), { ...mine, version: 2, at: serverTimestamp() }));
+});
+
+test("the last one out takes the group along, and anyone before leaves it to the others", async () => {
+  const link = newCode();
+  await asha.cloud.setInvite(code, link);
+  await rohan.cloud.enter(link);
+  await rohan.cloud.open(code, "u_rohan", false);
+  await asha.cloud.push(code, Array.from({ length: 25 }, (_, n) => record(`more${n}`)));
+  await asha.cloud.leave(code);
+  await refused(asha.cloud.fetch(code));
+  expect((await rohan.cloud.fetch(code)).records).toHaveLength(26);
+  expect(await rohan.cloud.invite(code)).toBe(link);
+  // Someone who only opened the link does not count.
+  await zoe.cloud.enter(link);
+  await rohan.cloud.leave(code);
+  expect(await zoe.cloud.enter(link)).toBeNull();
+  await refused(zoe.cloud.fetch(code));
+  // The address is free again, so whoever takes it can see that nothing was left.
+  await zoe.cloud.open(code, "u_zoe", false);
+  expect((await zoe.cloud.fetch(code)).records).toHaveLength(0);
+});
+
+test("deleting an account deletes what only it has", async () => {
+  const mia = await person("mia");
+  const [own, shared, link] = [newCode(), newCode(), newCode()];
+  await mia.cloud.open(own, "u_mia", false);
+  await mia.cloud.open(shared, "u_mia", false);
+  await mia.cloud.push(own, [record("mine")]);
+  await mia.cloud.push(shared, [record("ours")]);
+  await mia.cloud.push(PERSONAL, [{ ...record("profile"), kind: "profile" }, record("alone")]);
+  await mia.cloud.setInvite(shared, link);
+  await rohan.cloud.enter(link);
+  await rohan.cloud.open(shared, "u_rohan", false);
+
+  await mia.cloud.erase();
+  expect((await mia.cloud.fetch(PERSONAL)).records).toHaveLength(0);
+  expect(await groups(mia.cloud)).toEqual([]);
+  await refused(mia.cloud.fetch(shared));
+  expect((await rohan.cloud.fetch(shared)).records).toHaveLength(1);
+  await zoe.cloud.open(own, "u_zoe", false);
+  expect((await zoe.cloud.fetch(own)).records).toHaveLength(0);
+  // Once more does no harm, for when the first time was cut short.
+  await mia.cloud.erase();
 });
 
 test("without a Google account nothing works", async () => {

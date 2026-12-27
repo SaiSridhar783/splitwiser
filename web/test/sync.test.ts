@@ -3,7 +3,7 @@ import { Engine } from "../engine/splitwise_wasm.js";
 import { run, version } from "../src/engine.ts";
 import { inviteMessage } from "../src/invite.ts";
 import {
-  account, arrived, cancelInvite, type Cloud, codeIn, connect, findGroup, forgetDevice, inviteTo, joinGroup, PERSONAL,
+  account, arrived, cancelInvite, type Cloud, codeIn, connect, eraseAccount, findGroup, forgetDevice, inviteTo, joinGroup, PERSONAL,
   removedFrom, sharedGroups, syncNow, syncStatus, unsaved,
 } from "../src/sync.ts";
 import type { Balances, Expense, Group, GroupDetail, GroupSummary, SharedGroupInfo, SharedRecord, User } from "../src/types.ts";
@@ -157,6 +157,42 @@ test("signing out in the middle of anything leaves nothing behind", async () => 
     expect(run<unknown[]>("list_friends")).toEqual([]);
     expect(server.recordsOf("account zoe").every((record) => !record.body.includes("Rohan"))).toBe(true);
   }
+});
+
+test("deleting the account leaves nothing online but what others share", async () => {
+  run("update_profile", { upi_id: "asha@bank" });
+  const flat = run<Group>("create_group", { name: "Flat", group_type: "home", member_ids: [] });
+  run("add_expense", cost(null, "u_self", 6_000, ["u_self", rohan()]));
+  const phone = new Phone(server, "rohan", "Rohan");
+  await phone.join(await inviteTo(trip.id), rohan());
+  run("add_expense", cost(trip.id, "u_self", 10_000, trip.member_ids));
+  await settle();
+  const [shared, own] = [codeOf(trip.id), codeOf(flat.id)];
+  expect(server.recordsOf(own).length).toBeGreaterThan(0);
+
+  server.goOffline();
+  expect(eraseAccount()).rejects.toThrow("nothing was deleted");
+  await settle();
+  server.offline = false;
+  await settle();
+  expect(server.recordsOf("account asha").length).toBeGreaterThan(0);
+
+  await eraseAccount();
+  // Whatever still happens before the device is emptied must not put anything back.
+  run("add_expense", cost(trip.id, "u_self", 1_000, trip.member_ids));
+  await settle();
+  forgetDevice();
+  expect(server.recordsOf("account asha")).toEqual([]);
+  expect(server.recordsOf(own)).toEqual([]);
+  expect(server.groupsOf("asha")).toEqual([]);
+  expect(server.peopleIn(shared)).toEqual(["rohan"]);
+  expect(JSON.stringify(server.recordsOf(shared))).not.toContain("asha@bank");
+  expect(groupNames()).toEqual([]);
+
+  await phone.sync();
+  expect(phone.run<GroupDetail>("get_group_detail", { id: trip.id }).expenses).toHaveLength(1);
+  signIn();
+  expect(await arrived()).toBe(0);
 });
 
 test("a name the user chose is kept", async () => {

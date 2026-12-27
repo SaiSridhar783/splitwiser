@@ -151,22 +151,6 @@ pub fn format_plain_decimal(amount_minor: i64, currency: &str) -> Result<String,
     }
 }
 
-pub fn validate_fx_rate(currency: &str, rate_per_usd: f64) -> Result<String, CoreError> {
-    let info = validate_supported_currency(currency)?;
-    if !rate_per_usd.is_finite() || rate_per_usd <= 0.0 || rate_per_usd > 1_000_000_000.0 {
-        return Err(CoreError::InvalidInput(format!(
-            "Enter a rate above 0 for {}",
-            info.code
-        )));
-    }
-    if info.code == BASE_CURRENCY && (rate_per_usd - 1.0).abs() > f64::EPSILON {
-        return Err(CoreError::InvalidInput(
-            "base currency USD FX rate must remain 1.0".to_string(),
-        ));
-    }
-    Ok(info.code)
-}
-
 pub fn convert_minor(
     amount_minor: i64,
     from_currency: &str,

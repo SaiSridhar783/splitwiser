@@ -70,16 +70,16 @@ fn quick_add_reads_a_full_sentence() {
 fn quick_add_understands_amount_formats() {
     let ledger = Ledger::sample();
     for (text, minor, currency) in [
-        ("Coffee 4.5", 450, "USD"),
+        ("Coffee 4.5", 450, "INR"),
         ("Coffee $4.50", 450, "USD"),
         ("Taxi 300 inr", 30_000, "INR"),
         ("Taxi Rs. 300", 30_000, "INR"),
         ("Taxi rs.300", 30_000, "INR"),
-        ("Hotel 1.5k", 150_000, "USD"),
+        ("Hotel 1.5k", 150_000, "INR"),
         ("Ramen ¥900", 900, "JPY"),
         ("Ramen 900 yen", 900, "JPY"),
         ("Dinner 20 euros", 2_000, "EUR"),
-        ("Dinner 9.999", 1_000, "USD"),
+        ("Dinner 9.999", 1_000, "INR"),
     ] {
         let d = ledger.quick(text);
         assert_eq!(d["amount_minor"], minor, "{text}");

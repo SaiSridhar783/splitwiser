@@ -7,6 +7,7 @@ pub mod debts;
 pub mod export;
 pub mod itemized;
 pub mod models;
+pub mod one_currency;
 pub mod quickadd;
 pub mod recurrence;
 pub mod sample_data;

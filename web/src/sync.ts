@@ -28,7 +28,10 @@ export interface Cloud {
   /** Puts you in the group as this member. The group is made if it is new, or `old`: from before groups had people. */
   open(code: string, member: string, old: boolean): Promise<void>;
   isIn(code: string): Promise<boolean>;
+  /** Takes the group out of the account, and deletes it if nobody else is in it. */
   leave(code: string): Promise<void>;
+  /** Deletes everything the account has. Groups with others in them stay, without you. */
+  erase(): Promise<void>;
   /** Ends a member's access. If they had joined, the current link stops working too, as they may still have it. */
   shutOut(code: string, member: string): Promise<void>;
   invite(code: string): Promise<string | null>;
@@ -349,6 +352,24 @@ const toLeave = () => run<string[]>("list_groups_to_leave");
 export const unsaved = () =>
   toLeave().length > 0 ||
   everything().some((info) => !info.online || run<SharedRecord[]>("shared_changes", { group_id: info.group_id }).length > 0);
+
+/** Deletes everything the account has online. It stays on this device until {@link forgetDevice}. */
+export async function eraseAccount() {
+  const server = online();
+  const user = account.peek();
+  // The others in a group keep the expenses and a name to go with them, and need nothing else.
+  run("update_profile", { upi_id: "" });
+  await syncNow();
+  if (unsaved()) throw new Error("No connection, so nothing was deleted. Check your internet and try again.");
+  // Nothing may be sent any more, or it would be back the next moment.
+  connect(null, user);
+  try {
+    await server.erase();
+  } catch (problem) {
+    connect(server, user);
+    throw problem;
+  }
+}
 
 /** Empties this device. The account keeps what is online. */
 export function forgetDevice() {

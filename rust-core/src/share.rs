@@ -63,6 +63,8 @@ struct ProfileBody {
     upi_id: Option<String>,
     avatar_color: String,
     default_currency: String,
+    #[serde(default)]
+    single_currency: bool,
     fx_rates: BTreeMap<String, f64>,
     archived: BTreeSet<String>,
 }
@@ -174,6 +176,7 @@ fn personal_records(state: &AppState, shared: &SharedGroup) -> Result<Vec<Outgoi
         upi_id: me.upi_id.clone(),
         avatar_color: me.avatar_color.clone(),
         default_currency: state.settings.default_currency.clone(),
+        single_currency: state.settings.single_currency,
         fx_rates: state.fx_rates.rates.clone(),
         archived: state.groups.iter().filter(|g| g.is_archived).map(|g| g.id.clone()).collect(),
     })?)];
@@ -588,6 +591,7 @@ fn apply_one(state: &mut AppState, index: usize, record: &SharedRecord, announce
                 me.avatar_color = body.avatar_color;
             }
             state.settings.default_currency = body.default_currency;
+            state.settings.single_currency = body.single_currency;
             state.fx_rates.rates = body.fx_rates;
             state.groups.iter_mut().for_each(|g| g.is_archived = body.archived.contains(&g.id));
             Ok(*state != before)
@@ -712,7 +716,11 @@ pub fn use_account(state: &mut AppState, req: &UseAccountRequest) -> Result<bool
 pub fn signed_out(state: &AppState) -> AppState {
     let empty = empty_state();
     AppState {
-        settings: AppSettings { default_currency: empty.settings.default_currency.clone(), ..state.settings.clone() },
+        settings: AppSettings {
+            default_currency: empty.settings.default_currency.clone(),
+            single_currency: empty.settings.single_currency,
+            ..state.settings.clone()
+        },
         ..empty
     }
 }
@@ -758,9 +766,6 @@ fn remove_sample_data(state: &mut AppState) -> Result<(), CoreError> {
         compute_shares(r.total_minor, &r.split_input, &r.currency).into_iter().flat_map(|c| c.shares).map(|s| s.user_id),
     )));
     state.users.retain(|u| u.is_current_user || needed.contains(&u.id) || !sample.users.iter().any(|x| x.id == u.id));
-    if state.settings.default_currency == sample.settings.default_currency {
-        state.settings.default_currency = AppSettings::default().default_currency;
-    }
     if let (Some(me), Some(example)) = (state.users.iter_mut().find(|u| u.is_current_user), sample.users.iter().find(|u| u.is_current_user)) {
         me.name = if me.name == example.name { "You".to_string() } else { me.name.clone() };
         me.email = me.email.take().filter(|e| Some(e) != example.email.as_ref());
