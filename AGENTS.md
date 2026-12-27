@@ -20,7 +20,7 @@ link. iPhones use the website, added to the Home Screen.
 | `README.md`, `LICENSE` | For visitors of the GitHub page. All rights are reserved: do not add an open-source licence, or GPL code, which would force one. |
 | `app/src/main/kotlin/com/splitwiseclone/bridge/` | Kotlin side of the contract: DTOs, `SplitwiseEngine`, `RustJniEngine`. |
 | `app/.../cloud/` | `GroupSync` carries records between the engine and the account's `AccountStore` (`FirestoreStore`); `GroupCloud` is Google sign-in. |
-| `firestore.rules` | Who may read and write online. Test with `bun run test:rules`, publish as described in the build guide. |
+| `firestore.rules` | Who may read and write online. Test with `bun run test:rules`, publish as described under Setup. |
 | `app/.../ui/<area>/` | One package per area: `share`, `groups` (the first screen), `friends`, `expenses`, `settle`, `plan` (budgets, recurring), `insights`, `activity`, `settings`. Screen and view model side by side. |
 | `app/.../ui/components/` | Shared building blocks. Look here before writing a new one. |
 | `app/.../ui/theme/` | Colours, type, shapes. |
@@ -144,7 +144,28 @@ A dialog containing a text field never goes idle under Robolectric; capture it w
 Text inside `BalanceText` and the floating buttons is exposed as a content description, not as text.
 
 On Windows, very deep checkout paths break the MSVC linker; set `CARGO_TARGET_DIR` to a short path.
-The test build reads the same variable. Toolchain setup is in `docs/ENVIRONMENT_AND_BUILD.md`.
+The test build reads the same variable.
+
+## Setup
+
+Toolchain: JDK 17, Android SDK 35 with NDK r27 or newer (set `ANDROID_HOME` and `ANDROID_NDK_HOME`), Rust with the targets
+`aarch64-linux-android`, `armv7-linux-androideabi`, `x86_64-linux-android` and `wasm32-unknown-unknown`, `cargo-ndk`, Bun, and
+on Windows the MSVC C++ build tools. Pass `-Platform 26` to `build-android.ps1`, the lowest Android version of the app.
+
+Firebase, only for accounts and sharing:
+
+1. Create a project on the free Spark plan in the [Firebase console](https://console.firebase.google.com) and add an Android
+   app with the package name `com.splitwiseclone.debug`.
+2. Turn on Google under Authentication, and add the SHA-1 of the signing key in the project settings
+   (`keytool -list -v -keystore <keystore>`).
+3. Create a Firestore database in production mode and publish the rules:
+   `bunx firebase-tools deploy --only firestore:rules --project <project>`.
+4. Download `google-services.json` last, into `app/`.
+
+`bun run test:rules` starts Google's emulator with the last version that runs on Java 17. If it stops with "Unable to
+establish loopback connection", set `JAVA_TOOL_OPTIONS` to `-Djdk.net.unixdomain.tmpdir=<a short folder>`.
+
+This repository is public. Keep paths, user names and other details of anyone's computer out of it.
 
 ## Known limits
 
