@@ -132,6 +132,9 @@ Accounts and sharing need `app/google-services.json` from the Firebase console (
 downloaded after Google sign-in was turned on and the signing key's SHA-1 was added, or it has no web
 client ID. Without the file the app builds and simply does not offer signing in.
 
+New versions of the app go on GitHub as a release, tagged `v<version>` on the commit the APK was built from. The file has to
+be called `Splitwiser.apk`: the README links to that name in the latest release.
+
 `assembleBeta` makes the APK to hand to friends: minified, same application ID as debug. All APKs people
 install must be signed with the same key, or Android refuses the update and Google sign-in fails.
 

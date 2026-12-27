@@ -5,8 +5,10 @@
 Split shared costs with friends, flatmates and travel groups. Splitwiser keeps track of who paid, who owes whom, and the
 fewest payments that settle it. It works offline and has no ads.
 
-**[Open Splitwiser](https://splitwiser-382a0.firebaseapp.com)** in any browser. On an iPhone, add it to the Home Screen.
-There is an Android app too, which you can build from this code.
+- **Android:** [download the app](https://github.com/SaiSridhar783/splitwiser/releases/latest/download/Splitwiser.apk) and open the
+  file. Your phone asks you to allow installing apps from your browser first.
+- **iPhone and computers:** [open Splitwiser](https://splitwiser-382a0.firebaseapp.com) in the browser. On an iPhone, add it
+  to the Home Screen.
 
 ![Groups, a group's expenses, its totals, and the dark theme](docs/screenshots.png)
 
