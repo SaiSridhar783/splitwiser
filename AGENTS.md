@@ -15,7 +15,9 @@ link. iPhones use the website, added to the Home Screen.
 | `rust-ffi/` | JNI and C wrapper around the core. |
 | `rust-wasm/` | The core for the browser. It keeps the state in memory; the page saves it. |
 | `web/` | The website: Preact and TypeScript, built with Bun. `src/engine.ts` runs commands and saves to localStorage, `src/sync.ts`, `src/store.ts` and `src/cloud.ts` mirror the Android `cloud/` package, `src/draft.ts` is the expense form's logic, `src/screens/` has one file per page, `src/ui.tsx` the shared pieces. |
+| `web/public/privacy.html`, `terms.html` | The privacy policy and terms, plain pages that work without the app. Both apps link to them from Account. |
 | `firebase.json` | How the website is hosted. |
+| `README.md`, `LICENSE` | For visitors of the GitHub page. All rights are reserved: do not add an open-source licence, or GPL code, which would force one. |
 | `app/src/main/kotlin/com/splitwiseclone/bridge/` | Kotlin side of the contract: DTOs, `SplitwiseEngine`, `RustJniEngine`. |
 | `app/.../cloud/` | `GroupSync` carries records between the engine and the account's `AccountStore` (`FirestoreStore`); `GroupCloud` is Google sign-in. |
 | `firestore.rules` | Who may read and write online. Test with `bun run test:rules`, publish as described in the build guide. |
@@ -49,6 +51,8 @@ link. iPhones use the website, added to the Home Screen.
 - A device new to an account fetches first and sends afterwards, or it would overwrite the account with nothing.
 - Work done for an account must not land after signing out: in Kotlin, change the engine through `change(session)`;
   in TypeScript, check `server === cloud` after every wait.
+- The privacy policy says exactly what is stored, where, who sees it and which services are contacted. A change to any
+  of that, such as a new service, permission or field shared with a group, needs the policy and its date changed too.
 - After any edit, screens call `onDataChanged`; that is also what sends changes.
 - The engine runs one command at a time (`COMMANDS` in `lib.rs`). Without that, a sync during a save
   loses data.
@@ -63,6 +67,7 @@ link. iPhones use the website, added to the Home Screen.
   from the background. Read through `reconnecting` (both apps), which keeps asking, and never show Firestore's
   own messages.
 - The website and the Android app show the same things in the same words. Change both, or say why not.
+- `web/src/sw.js` answers every address with the app, except files in `dist` that have an address of their own.
 - In the browser another tab can change the data. `run()` in `web/src/engine.ts` checks for that before
   every command; never keep engine results around outside `useQuery`.
 

@@ -24,6 +24,7 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   // Firebase's own pages, which take care of signing in, live under /__/.
   if (event.request.method !== "GET" || url.origin !== location.origin || url.pathname.startsWith("/__/")) return;
-  const wanted = event.request.mode === "navigate" ? "/" : event.request;
+  // Every address opens the app, except for the few pages that stand on their own, such as /privacy.html.
+  const wanted = event.request.mode === "navigate" && !FILES.includes(url.pathname) ? "/" : event.request;
   event.respondWith(caches.match(wanted, { cacheName: CACHE }).then((kept) => kept ?? fetch(event.request)));
 });

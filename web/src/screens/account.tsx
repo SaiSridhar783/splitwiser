@@ -134,6 +134,7 @@ export function Account() {
           ? "Everything is saved to your account, except receipt photos. Only people you invite can see a group."
           : "Everything stays in this browser until you sign in."}
       </p>
+      <p class="page-links"><a href="/privacy.html">Privacy policy</a><a href="/terms.html">Terms</a></p>
       <input
         ref={file} type="file" accept="application/json,.json" hidden
         onChange={async (event) => {

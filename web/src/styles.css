@@ -328,6 +328,8 @@ dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 .budget .meter { flex-basis: 100%; }
 .month { display: flex; align-items: center; padding: 8px 0; }
 .month b { flex: 1; text-align: center; font-weight: 500; }
+.page-links { display: flex; gap: 20px; padding: 0 4px 14px; font-weight: 500; font-size: 0.875rem; color: var(--accent); }
+.page-links a { padding: 8px 0; }
 .page-note { padding: 14px 4px; font-size: 0.8125rem; line-height: 1.4; color: var(--muted); }
 .summary { padding: 20px 16px; display: flex; flex-direction: column; gap: 10px; }
 .summary .small-gap { margin-top: 8px; font-size: 0.875rem; line-height: 1.43; }

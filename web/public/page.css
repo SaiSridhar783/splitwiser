@@ -1,0 +1,15 @@
+/* The privacy policy and the terms. They work without the app, so they bring their own few styles. */
+:root { color-scheme: light dark; --ink: #13201d; --muted: #5a6764; --canvas: #f4f6f5; --line: #e5eae8; --accent: #0a7a62; }
+@media (prefers-color-scheme: dark) {
+  :root { --ink: #e8eeec; --muted: #a3b0ac; --canvas: #0d1211; --line: #262e2c; --accent: #55d6b4; }
+}
+* { box-sizing: border-box; }
+body { margin: 0 auto; max-width: 688px; padding: 24px 20px 64px; background: var(--canvas); color: var(--ink); font: 400 1rem/1.6 -apple-system, system-ui, Roboto, "Segoe UI", sans-serif; }
+a { color: var(--accent); }
+h1 { margin: 24px 0 4px; font-size: 1.75rem; line-height: 1.2; }
+h2 { margin: 32px 0 8px; font-size: 1.125rem; }
+p, ul { margin: 0 0 12px; }
+ul { padding-left: 22px; }
+li { margin-bottom: 6px; }
+.date, footer { color: var(--muted); font-size: 0.875rem; }
+footer { margin-top: 40px; padding-top: 16px; border-top: 1px solid var(--line); }
