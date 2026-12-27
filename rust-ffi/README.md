@@ -46,6 +46,11 @@ This compiles `arm64-v8a`, `armeabi-v7a`, and `x86_64` at API level 26 (`minSdk 
 - `app/src/main/jniLibs/armeabi-v7a/libsplitwise_core.so`
 - `app/src/main/jniLibs/x86_64/libsplitwise_core.so`
 
+The compiled engine contains the paths of the computer that built it, user name included. For an APK that others get, set this first:
+```powershell
+$env:RUSTFLAGS = "--remap-path-prefix=$HOME=/build"
+```
+
 Useful flags:
 ```powershell
 .\build-android.ps1 -Profile debug -Abis arm64-v8a,x86_64

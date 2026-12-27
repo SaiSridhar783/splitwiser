@@ -77,7 +77,8 @@ link. iPhones use the website, added to the Home Screen.
   from the background. Read through `reconnecting` (both apps), which keeps asking, and never show Firestore's
   own messages.
 - The website and the Android app show the same things in the same words. Change both, or say why not.
-- `web/src/sw.js` answers every address with the app, except files in `dist` that have an address of their own.
+- `web/src/sw.js` answers every address with the app, except files in `dist` that have an address of their own. A device keeps
+  all of them until the version that `build.ts` works out from their contents changes.
 - In the browser another tab can change the data. `run()` in `web/src/engine.ts` checks for that before
   every command; never keep engine results around outside `useQuery`.
 

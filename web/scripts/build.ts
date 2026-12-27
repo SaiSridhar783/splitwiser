@@ -39,7 +39,9 @@ async function build() {
   await Bun.write(join(dist, "index.html"), html);
 
   const files = ["/", ...(await readdir(dist)).filter((name) => name !== "index.html" && !name.startsWith(".")).map((name) => `/${name}`)].sort();
-  const version = Bun.hash(html + files.join()).toString(36);
+  // Pages such as privacy.html keep their name when they change, so what is in the files counts as well.
+  const contents = await Promise.all(files.slice(1).map((name) => Bun.file(join(dist, name)).text()));
+  const version = Bun.hash(html + files.join() + contents.join()).toString(36);
   const worker = (await Bun.file(join(web, "src/sw.js")).text())
     .replace("const FILES = [];", `const FILES = ${JSON.stringify(files)};`)
     .replace("splitwiser-BUILD", `splitwiser-${version}`);

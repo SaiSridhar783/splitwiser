@@ -14,7 +14,8 @@ fewest payments that settle it. It works offline and has no ads.
 
 ## What it does
 
-- **Splits any way you like:** equally, by exact amounts, percentages or shares, or item by item with tax and tip.
+- **Splits any way you like:** equally, equally with adjustments, by exact amounts, percentages or shares, or item
+  by item with tax and tip.
 - **Quick add:** type "Dinner 40 with Alex yesterday" and the form is filled in.
 - **Groups for everyone:** invite people with a link. Edits made offline are sent once you are back online.
 - **Fewer payments:** debts in a group can be combined, then settled in cash, by UPI or another way.
@@ -38,7 +39,8 @@ groups use Google sign-in and Cloud Firestore.
 
 ## Run it yourself
 
-The website needs [Bun](https://bun.sh), [Rust](https://rustup.rs) and `wasm-bindgen-cli`:
+The website needs [Bun](https://bun.sh), [Rust](https://rustup.rs) and `wasm-bindgen-cli`, in the version that `Cargo.lock` has for
+`wasm-bindgen`:
 
 ```sh
 cd web
