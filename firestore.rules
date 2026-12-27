@@ -1,7 +1,8 @@
 rules_version = '2';
 
 // Access goes by account. A group's code is only its address; being listed under `people` is what lets
-// someone read and change it. A link holds a separate invite code, which can be cancelled at any time.
+// someone read it, and having joined as one of its members is what lets them change it. A link holds a
+// separate invite code, which can be cancelled at any time.
 service cloud.firestore {
   match /databases/{database}/documents {
     match /groups/{code} {
@@ -11,31 +12,49 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(['owner', 'invite'])
         && request.resource.data.owner == request.auth.uid
         && isInvite(request.resource.data.invite);
-      allow update: if isIn(code)
+      allow update: if hasJoined(code)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['invite'])
         && isInvite(request.resource.data.invite);
       // The last one out takes the group along.
-      allow delete: if isIn(code);
+      allow delete: if hasJoined(code);
 
       match /people/{uid} {
         // Anyone may ask whether they are still in the group themselves.
         allow get: if hasAccount() && (request.auth.uid == uid || isIn(code));
         allow list: if isIn(code);
         allow create: if hasAccount() && request.auth.uid == uid && isPerson(request.resource.data)
-          && (startsGroup(code) || hasInvite(code, request.resource.data.get('invite', null)));
+          && (startsGroup(code) || hasInvite(code, request.resource.data.get('invite', null)))
+          // In a group from before it had people, everyone comes in as who they already were.
+          && (mayBecome(code, request.resource.data.get('member', null))
+            || (!exists(claim(code, request.resource.data.member)) && (startsGroup(code) || request.resource.data.get('invite', null) == code)));
         // Which member they are is chosen after looking at the group.
         allow update: if hasAccount() && request.auth.uid == uid && isPerson(request.resource.data)
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['member']);
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['member'])
+          && mayBecome(code, request.resource.data.get('member', null));
         // Leaving, or being taken out by someone in the group.
-        allow delete: if isIn(code);
+        allow delete: if isIn(code) && (request.auth.uid == uid || hasJoined(code));
+      }
+
+      // Which account is which member. It stays when they leave, so that they can come back as themselves.
+      match /members/{member} {
+        allow read: if isIn(code);
+        allow create, update: if hasAccount() && request.resource.data.keys().hasOnly(['uid'])
+          && request.resource.data.uid == request.auth.uid && myMember(code) == member && !isTaken(code, member);
+        allow delete: if hasJoined(code) && !isTaken(code, member);
       }
 
       match /records/{id} {
         allow read: if isIn(code);
-        allow create: if isIn(code) && isRecord(request.resource.data);
-        // Only a newer version may replace an older one, whichever device it comes from.
-        allow update: if isIn(code) && isRecord(request.resource.data) && request.resource.data.version > resource.data.version;
-        allow delete: if isIn(code);
+        allow create: if hasJoined(code) && isRecord(request.resource.data)
+          && (isMine(code, id) || !saysJoined(id, request.resource.data.body));
+        // Only a newer version may replace an older one, whichever device it comes from. Whoever has joined decides
+        // on their own name, UPI ID and colour; all that others can say about them is that they are taken out.
+        allow update: if hasJoined(code) && isRecord(request.resource.data) && request.resource.data.version > resource.data.version
+          && (isMine(code, id)
+            || (!saysJoined(id, resource.data.body) && !saysJoined(id, request.resource.data.body))
+            || withoutRemoval(resource.data.body) == withoutRemoval(request.resource.data.body));
+        allow delete: if hasJoined(code)
+          && (isMine(code, id) || !saysJoined(id, resource.data.body) || isFree(code, id.split(':')[1]));
       }
     }
 
@@ -45,7 +64,7 @@ service cloud.firestore {
       allow create: if hasAccount() && isCode(invite) && request.resource.data.keys().hasOnly(['group'])
         && isInAfter(request.resource.data.group)
         && getAfter(group(request.resource.data.group)).data.invite == invite;
-      allow delete: if hasAccount() && isIn(resource.data.group);
+      allow delete: if hasJoined(resource.data.group);
     }
 
     // What belongs to one account: its groups, and what is not in any group.
@@ -77,6 +96,61 @@ service cloud.firestore {
 
     function isIn(code) {
       return hasAccount() && exists(/databases/$(database)/documents/groups/$(code)/people/$(request.auth.uid));
+    }
+
+    // Opening a link lets someone look. They have joined once they have said which member they are.
+    function hasJoined(code) {
+      return isIn(code) && myMember(code) != null;
+    }
+
+    function person(code, uid) {
+      return /databases/$(database)/documents/groups/$(code)/people/$(uid);
+    }
+
+    function myMember(code) {
+      return exists(person(code, request.auth.uid)) ? get(person(code, request.auth.uid)).data.get('member', null) : null;
+    }
+
+    function claim(code, member) {
+      return /databases/$(database)/documents/groups/$(code)/members/$(member);
+    }
+
+    // Claimed by an account that has left since.
+    function isFree(code, member) {
+      return exists(claim(code, member)) && !isHere(code, get(claim(code, member)).data.uid, member);
+    }
+
+    function isHere(code, uid, member) {
+      return exists(person(code, uid)) && get(person(code, uid)).data.get('member', null) == member;
+    }
+
+    // Claimed by someone else, who is still in the group.
+    function isTaken(code, member) {
+      return exists(claim(code, member)) && get(claim(code, member)).data.uid != request.auth.uid && !isFree(code, member);
+    }
+
+    // Nobody can become somebody who is already here. Without a claim, their record tells.
+    function mayBecome(code, member) {
+      return member == null || member == myMember(code)
+        || (exists(claim(code, member)) ? !isTaken(code, member) : !isKnownToHaveJoined(code, 'member:' + member));
+    }
+
+    function isKnownToHaveJoined(code, id) {
+      let record = /databases/$(database)/documents/groups/$(code)/records/$(id);
+      return exists(record) && saysJoined(id, get(record).data.body);
+    }
+
+    function isMine(code, id) {
+      return id == 'member:' + myMember(code);
+    }
+
+    // The body is JSON as the engine writes it. A quote inside a name has a backslash before it, so names cannot fake this.
+    function saysJoined(id, body) {
+      return id.matches('member:.*') && body.matches('(?s).*"joined":true.*');
+    }
+
+    function withoutRemoval(body) {
+      return body.replace('"removed":(true|false)', '"removed":true');
     }
 
     function isInAfter(code) {

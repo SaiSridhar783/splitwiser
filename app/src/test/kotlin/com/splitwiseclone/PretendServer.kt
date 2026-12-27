@@ -2,6 +2,7 @@ package com.splitwiseclone
 
 import android.app.Activity
 import com.splitwiseclone.bridge.SharedRecord
+import com.splitwiseclone.bridge.SharedRecordKind
 import com.splitwiseclone.cloud.AccountStore
 import com.splitwiseclone.cloud.CloudBatch
 import com.splitwiseclone.cloud.CloudUser
@@ -12,6 +13,10 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import java.io.IOException
 
 /**
@@ -20,7 +25,10 @@ import java.io.IOException
  */
 class PretendServer {
     private data class Stored(val at: Long, val record: SharedRecord)
-    private class SharedGroup(var invite: String?, val people: MutableMap<String, String?>)
+    private class SharedGroup(var invite: String?, val people: MutableMap<String, String?>) {
+        /** Which account is which member. */
+        val claims = mutableMapOf<String, String>()
+    }
 
     /** By group code, or by account for what is theirs alone. */
     private val records = mutableMapOf<String, MutableMap<String, Stored>>()
@@ -81,14 +89,36 @@ class PretendServer {
             }
         }
 
+        /** Opening a link lets someone look. Only those who have joined can change anything. */
+        private fun <T> requestJoined(code: String, block: () -> T): Result<T> = request(code) {
+            if (code != PERSONAL && groups.getValue(code).people[account] == null) throw NotAllowedException()
+            block()
+        }
+
+        private fun isTaken(code: String, member: String): Boolean {
+            val group = groups.getValue(code)
+            val holder = group.claims[member]
+            return holder != null && holder != account && group.people[holder] == member
+        }
+
+        /** Whoever has joined decides on their own details. All that others can say is that they are taken out. */
+        private fun mayStore(code: String, next: SharedRecord, old: SharedRecord?): Boolean {
+            if (code == PERSONAL || next.kind != SharedRecordKind.MEMBER) return true
+            if (next.id == "member:${groups.getValue(code).people[account]}") return true
+            fun SharedRecord.fields() = Json.parseToJsonElement(body).jsonObject
+            fun SharedRecord.saysJoined() = fields()["joined"]?.jsonPrimitive?.booleanOrNull == true
+            return if (old?.saysJoined() == true) old.fields() - "removed" == next.fields() - "removed" else !next.saysJoined()
+        }
+
         private fun batch(code: String, after: Long): CloudBatch {
             val found = records[placeOf(code)].orEmpty().values.filter { it.at > after }
             return CloudBatch(found.map { it.record }, found.maxOfOrNull { it.at } ?: after)
         }
 
-        override suspend fun push(code: String, records: List<SharedRecord>) = request(code) {
+        override suspend fun push(code: String, records: List<SharedRecord>) = requestJoined(code) {
             val known = this@PretendServer.records.getOrPut(placeOf(code)) { mutableMapOf() }
             records.filter { it.version > (known[it.id]?.record?.version ?: -1L) }
+                .onEach { if (!mayStore(code, it, known[it.id]?.record)) throw NotAllowedException() }
                 .onEach { known[it.id] = Stored(++clock, it) }
         }
 
@@ -114,10 +144,15 @@ class PretendServer {
                     groups[code] = SharedGroup(code.takeIf { old }, mutableMapOf(account to member))
                     if (old) invites[code] = code
                 }
+                isTaken(code, member) -> throw NotAllowedException()
                 isMember(code) || (old && invites[code] == code) -> group.people[account] = member
                 else -> throw NotAllowedException()
             }
             mine[code] = member
+        }
+
+        override suspend fun claim(code: String, member: String): Result<Unit> = request(code) {
+            if (!isTaken(code, member)) groups.getValue(code).claims[member] = account
         }
 
         override suspend fun isIn(code: String) = request { isMember(code) }
@@ -141,7 +176,7 @@ class PretendServer {
             mine.remove(code)
         }
 
-        override suspend fun shutOut(code: String, member: String): Result<Unit> = request(code) {
+        override suspend fun shutOut(code: String, member: String): Result<Unit> = requestJoined(code) {
             val people = groups.getValue(code).people
             val theirs = people.filter { (who, role) -> role == member && who != account }.keys.toList()
             theirs.forEach { people.remove(it) }
@@ -150,7 +185,7 @@ class PretendServer {
 
         override suspend fun invite(code: String) = request(code) { groups.getValue(code).invite }
 
-        override suspend fun setInvite(code: String, invite: String?) = request(code) { replaceInvite(code, invite) }
+        override suspend fun setInvite(code: String, invite: String?) = requestJoined(code) { replaceInvite(code, invite) }
 
         private fun replaceInvite(code: String, invite: String?) {
             val group = groups.getValue(code)

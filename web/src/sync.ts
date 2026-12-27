@@ -27,6 +27,8 @@ export interface Cloud {
   watchGroups(onGroups: (groups: Map<string, string>) => void, onLost: () => void): () => void;
   /** Puts you in the group as this member. The group is made if it is new, or `old`: from before groups had people. */
   open(code: string, member: string, old: boolean): Promise<void>;
+  /** Notes that this member is you, so that nobody else can become them while you are in the group. */
+  claim(code: string, member: string): Promise<void>;
   isIn(code: string): Promise<boolean>;
   /** Takes the group out of the account, and deletes it if nobody else is in it. */
   leave(code: string): Promise<void>;
@@ -87,6 +89,8 @@ const listeners = new Map<string, () => void>();
 const cut = new Set<string>();
 /** Groups that cannot be opened here, so as not to try again and again. */
 const unusable = new Set<string>();
+/** Groups where the server knows which member this account is. */
+const claimed = new Set<string>();
 let syncing: Promise<void> | null = null;
 let again = false;
 let retry: ReturnType<typeof setTimeout> | undefined;
@@ -97,6 +101,7 @@ export function connect(next: Cloud | null, user: Account | null) {
   listeners.clear();
   cut.clear();
   unusable.clear();
+  claimed.clear();
   clearTimeout(retry);
   cloud = next;
   known = null;
@@ -255,6 +260,15 @@ function merge(group_id: string, { records, cursor }: Batch) {
   if (records.length > 0 || group_id === PERSONAL) run("apply_shared_records", { group_id, records, cursor_ms: cursor });
 }
 
+/**
+ * Nothing waits for this, and a later round tries again. Edits get their place in time when they are first
+ * noticed, which has to happen without a connection as well.
+ */
+function claim(server: Cloud, code: string, member: string) {
+  claimed.add(code);
+  server.claim(code, member).catch(() => void (server === cloud && claimed.delete(code)));
+}
+
 /** True once the server has everything of this group from this browser. */
 async function exchange(server: Cloud, { group_id, code, self_member_id, cursor_ms, online }: SharedGroupInfo): Promise<boolean> {
   try {
@@ -264,6 +278,7 @@ async function exchange(server: Cloud, { group_id, code, self_member_id, cursor_
       run("mark_group_online", { group_id });
       known?.set(code, self_member_id);
     }
+    if (code !== PERSONAL && !claimed.has(code)) claim(server, code, self_member_id);
     if (cut.has(group_id)) {
       if (code !== PERSONAL && !(await server.isIn(code))) throw new NotAllowed();
       if (isOver(server)) return false;

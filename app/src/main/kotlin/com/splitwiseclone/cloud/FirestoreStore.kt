@@ -109,6 +109,11 @@ class FirestoreStore(private val db: FirebaseFirestore, private val uid: String)
         batch.commit().await()
     }
 
+    override suspend fun claim(code: String, member: String): Result<Unit> = online {
+        val entry = group(code).collection("members").document(member)
+        if (read(entry).getString("uid") != uid) entry.set(mapOf("uid" to uid)).await()
+    }.unlessNotAllowed()
+
     override suspend fun isIn(code: String): Result<Boolean> = online { read(me(code)).exists() }
 
     override suspend fun leave(code: String): Result<Unit> {
@@ -118,6 +123,7 @@ class FirestoreStore(private val db: FirebaseFirestore, private val uid: String)
                 if (online { read(group(code)).exists() }.getOrThrow()) setInvite(code, null).getOrThrow()
                 if (isAlone(code)) {
                     wipe(group(code).collection("records"))
+                    wipe(group(code).collection("members"))
                     online { group(code).delete().await() }.getOrThrow()
                 }
             }
@@ -131,12 +137,16 @@ class FirestoreStore(private val db: FirebaseFirestore, private val uid: String)
     private suspend fun isAlone(code: String): Boolean =
         online { readAll(people(code)) }.getOrThrow().all { it.id == uid || it.getString("member") == null }
 
-    /** Deletes everything in a collection, a few at a time. */
+    /** Deletes everything in a collection that is ours to delete, a few at a time. */
     private suspend fun wipe(target: CollectionReference) {
         online { readAll(target) }.getOrThrow().chunked(PARALLEL_WRITES).forEach { some ->
-            online { coroutineScope { some.map { async { it.reference.delete().await() } }.awaitAll() } }.getOrThrow()
+            coroutineScope { some.map { async { online<Unit> { it.reference.delete().await() }.unlessNotAllowed() } }.awaitAll() }
+                .forEach { it.getOrThrow() }
         }
     }
+
+    private fun Result<Unit>.unlessNotAllowed(): Result<Unit> =
+        if (exceptionOrNull() is NotAllowedException) Result.success(Unit) else this
 
     override suspend fun erase(): Result<Unit> = runCatching {
         online { readAll(mine) }.getOrThrow().forEach { leave(it.id).getOrThrow() }

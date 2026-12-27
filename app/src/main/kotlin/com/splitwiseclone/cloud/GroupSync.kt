@@ -77,6 +77,9 @@ class GroupSync(private val engine: SplitwiseEngine, private val cloud: GroupClo
 
         /** Groups that cannot be opened here, so as not to try again and again. */
         val unusable: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+        /** Groups where the server knows which member this account is. */
+        val claimed: MutableSet<String> = ConcurrentHashMap.newKeySet()
     }
 
     /** False when the app was built without a server. */
@@ -162,6 +165,11 @@ class GroupSync(private val engine: SplitwiseEngine, private val cloud: GroupClo
             (listeners.keys - online.map { it.groupId }.toSet() - GROUPS).forEach { listeners.remove(it)?.cancel() }
             online.forEach { info ->
                 listen(info.groupId, session.store.changes(info.code, info.cursorMs)) { merge(session, info.groupId, it) }
+                // Nothing waits for this, and a later round tries again. Edits get their place in time when they
+                // are first noticed, which has to happen without a connection as well.
+                if (info.code != PERSONAL && session.claimed.add(info.code)) {
+                    launch { session.store.claim(info.code, info.selfMemberId).onFailure { session.claimed -= info.code } }
+                }
             }
             if (!isComplete) {
                 launch {

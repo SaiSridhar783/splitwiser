@@ -112,9 +112,11 @@ fun SharingCard(container: AppContainer, group: Group, onDataChanged: () -> Unit
     val sync = container.sync
     if (!sync.available) return
     val user by sync.user.collectAsStateWithLifecycle()
-    val joined = sync.groups.collectAsStateWithLifecycle().value[group.id]?.joinedCount ?: 1
+    val shared = sync.groups.collectAsStateWithLifecycle().value[group.id]
+    val joined = shared?.joinedCount ?: 1
     val status = sync.status.collectAsStateWithLifecycle().value[group.id] ?: SyncStatus.SAVING
-    val (subtitle, icon) = savingState(status.takeIf { user != null })
+    val (saving, icon) = savingState(status.takeIf { user != null })
+    val isMissingSomething = (shared?.unreadCount ?: 0) > 0
     var open by remember { mutableStateOf(false) }
 
     ListCard {
@@ -124,8 +126,12 @@ fun SharingCard(container: AppContainer, group: Group, onDataChanged: () -> Unit
                 2 -> "Shared with 1 other person"
                 else -> "Shared with ${joined - 1} others"
             },
-            subtitle = subtitle,
-            subtitleMaxLines = 2,
+            subtitle = if (isMissingSomething) {
+                "This version cannot show everything in this group, so the balances may be off. Update the app."
+            } else {
+                saving
+            },
+            subtitleMaxLines = 3,
             onClick = { open = true },
             leading = { IconTile(if (joined == 1) Icons.Default.GroupAdd else icon) },
             trailing = { RowChevron() },

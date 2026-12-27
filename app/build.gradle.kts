@@ -31,8 +31,8 @@ android {
         applicationId = "com.splitwiseclone"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "1.6.1"
+        versionCode = 10
+        versionName = "1.6.2"
         manifestPlaceholders["inviteHost"] = firebase["PROJECT"]?.let { "$it.firebaseapp.com" } ?: "sharing.invalid"
         listOf("PROJECT", "APP", "KEY", "WEB_CLIENT").forEach { name ->
             buildConfigField("String", "FIREBASE_$name", "\"${firebase[name].orEmpty()}\"")

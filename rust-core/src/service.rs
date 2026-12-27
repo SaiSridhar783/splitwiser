@@ -24,12 +24,16 @@ use crate::store::{empty_state, parse_state, JsonStore};
 use chrono::Datelike;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+use std::sync::{Mutex, PoisonError};
 use uuid::Uuid;
 
 pub(crate) const AVATAR_PALETTE: &[&str] = &[
     "#1CC29F", "#FF652F", "#5B6EF5", "#F5A623", "#8E44AD", "#2D9CDB", "#EB5757", "#27AE60",
 ];
 const MAX_RECURRING_BATCH: usize = 366;
+
+/// Folders used since the app started.
+static OPENED: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 
 pub struct SplitwiseService {
     /// Absent when the caller keeps the state itself, as the web app does.
@@ -42,13 +46,25 @@ impl SplitwiseService {
     pub fn open(data_dir: impl Into<PathBuf>) -> Result<Self, CoreError> {
         let store = JsonStore::open(data_dir)?;
         let state = store.load_or_init()?;
-        Ok(Self { store: Some(store), state, revision: 0 })
+        let is_first = OPENED.lock().unwrap_or_else(PoisonError::into_inner).insert(store.data_dir().to_path_buf());
+        let mut service = Self { store: Some(store), state, revision: 0 };
+        if is_first {
+            service.read_again();
+        }
+        Ok(service)
     }
 
     /// Keeps everything in memory. Save [`Self::state_json`] whenever [`Self::revision`] goes up.
     pub fn in_memory(state_json: Option<&str>) -> Result<Self, CoreError> {
         let state = state_json.map_or_else(|| Ok(empty_state()), |json| parse_state(json, "browser"))?;
-        Ok(Self { store: None, state, revision: 0 })
+        let mut service = Self { store: None, state, revision: 0 };
+        service.read_again();
+        Ok(service)
+    }
+
+    /// The app may have been updated since, and understand more now. If that cannot be saved, the next start tries again.
+    fn read_again(&mut self) {
+        let _ = self.change(share::read_again);
     }
 
     pub fn revision(&self) -> u32 {
@@ -2808,5 +2824,6 @@ fn shared_group_info(shared: &SharedGroup) -> SharedGroupInfo {
         // You count too, whether or not the server has told us so yet.
         joined_count: shared.joined.iter().filter(|id| **id != shared.self_member_id).count() + 1,
         online: shared.online,
+        unread_count: shared.unread.len(),
     }
 }

@@ -308,6 +308,124 @@ fn bad_records_are_ignored_and_cannot_touch_other_data() {
 }
 
 #[test]
+fn only_the_bad_records_of_a_large_group_are_left_out() {
+    let t = trip();
+    let good = t.server.all().0.into_iter().find(|r| r["kind"] == "expense").expect("an expense");
+    let id = good["id"].as_str().expect("id").to_string();
+    let bad = [0, 7, 8, 30, 59];
+    let records: Vec<Value> = (0..60).map(|i| {
+        let new = format!("exp_{i:03}");
+        let body = if bad.contains(&i) { "{}".to_string() } else { good["body"].as_str().expect("body").replace(&id, &new) };
+        json!({ "id": new, "kind": "expense", "version": good["version"], "by": good["by"], "body": body })
+    }).collect();
+    let before = t.rahul.expenses(&t.group).len();
+    t.rahul.ok("apply_shared_records", json!({ "group_id": t.group, "records": records, "cursor_ms": 1_000 }));
+
+    let expenses = t.rahul.expenses(&t.group);
+    assert_eq!(expenses.len(), before + 55);
+    for i in 0..60 {
+        let id = format!("exp_{i:03}");
+        assert_eq!(expenses.iter().any(|e| e["id"] == id.as_str()), !bad.contains(&i), "{id}");
+    }
+}
+
+/// What a newer version of the app might send: a category this one has never heard of.
+fn from_a_newer_app(phone: &Phone, group: &str, id: &str) -> Value {
+    let changes = phone.ok("shared_changes", json!({ "group_id": group }));
+    let mut record = changes.as_array().expect("changes").iter().find(|r| r["id"] == id).expect("the expense").clone();
+    record["body"] = json!(record["body"].as_str().expect("body").replace("\"dining\"", "\"pets\""));
+    record
+}
+
+/// The same phone after an update that does know the category.
+fn updated(phone: &Phone) -> Phone {
+    let next = Phone::new();
+    std::fs::write(next.0.join("splitwise_state.json"), phone.state().to_string().replace("pets", "dining")).expect("state");
+    next
+}
+
+fn unread(phone: &Phone) -> Value {
+    phone.ok("list_shared_groups", json!({}))[0]["unread_count"].clone()
+}
+
+#[test]
+fn what_an_older_app_cannot_read_is_there_after_the_update() {
+    let t = trip();
+    let vet = t.asha.spend(&t.group, "Vet", 10_000, "u_self", &["u_self", &t.rahul_id]);
+    t.server.put(from_a_newer_app(&t.asha, &t.group, &vet));
+    // One that was already here, changed since.
+    let dinner = t.asha.expenses(&t.group).iter().find(|e| e["description"] == "Dinner").expect("dinner")["id"].as_str().expect("id").to_string();
+    let mut change = expense(&t.group, "Dinner", 120_000, "u_self", &["u_self", &t.rahul_id]);
+    change["id"] = json!(dinner);
+    t.asha.ok("update_expense", change);
+    t.server.put(from_a_newer_app(&t.asha, &t.group, &dinner));
+
+    t.server.pull(&t.rahul, &t.group);
+    assert_eq!(unread(&t.rahul), 2, "so that the app can say so");
+    assert_eq!(t.rahul.balance(&t.group), -50_000);
+    assert_eq!(t.server.push(&t.rahul, &t.group), 0, "the older one must not go back over the newer one");
+
+    let rahul = updated(&t.rahul);
+    assert_eq!(rahul.balance(&t.group), -65_000);
+    assert_eq!(unread(&rahul), 0);
+    assert_eq!(t.server.push(&rahul, &t.group), 0);
+    assert_eq!(updated(&rahul).balance(&t.group), -65_000);
+}
+
+#[test]
+fn something_newer_takes_the_place_of_what_could_not_be_read() {
+    let t = trip();
+    let vet = t.asha.spend(&t.group, "Vet", 10_000, "u_self", &["u_self", &t.rahul_id]);
+    t.server.put(from_a_newer_app(&t.asha, &t.group, &vet));
+    t.server.pull(&t.rahul, &t.group);
+    assert_eq!(unread(&t.rahul), 1);
+
+    let mut change = expense(&t.group, "Vet", 20_000, "u_self", &["u_self", &t.rahul_id]);
+    change["id"] = json!(vet);
+    t.asha.ok("update_expense", change);
+    t.server.sync(&[&t.asha, &t.rahul], &t.group);
+    assert_eq!(unread(&t.rahul), 0);
+    assert_eq!(updated(&t.rahul).balance(&t.group), -60_000);
+}
+
+#[test]
+fn what_people_say_about_themselves_wins_over_an_edit_made_elsewhere() {
+    let upi = |phone: &Phone, id: &str| phone.state()["users"].as_array().expect("users").iter().find(|u| u["id"] == id).expect("person")["upi_id"].clone();
+
+    // Asha changed the Rahul she had added, without a connection, just before he joined as him.
+    let asha = Phone::named("Asha");
+    let id = asha.friend("Rahul");
+    let group = asha.group("Goa", &["u_self", &id]);
+    let code = asha.ok("share_group", json!({ "group_id": group }))["code"].as_str().expect("code").to_string();
+    let server = Server::default();
+    server.push(&asha, &group);
+    let rahul = Phone::named("Rahul");
+    server.join(&rahul, &code, json!({ "member_id": id }));
+    rahul.ok("update_profile", json!({ "upi_id": "rahul@bank" }));
+    server.push(&rahul, &group);
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    asha.ok("update_friend", json!({ "id": id, "upi_id": "old@bank" }));
+    assert_eq!(asha.ok("shared_changes", json!({ "group_id": group })).as_array().expect("changes").len(), 1);
+    server.pull(&asha, &group);
+    assert_eq!(upi(&asha, &id), "rahul@bank");
+    assert_eq!(server.push(&asha, &group), 0);
+
+    // Taking someone out stands, and says about them what they last said themselves.
+    rahul.ok("update_profile", json!({ "name": "Rahul K" }));
+    server.push(&rahul, &group);
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    asha.ok("remove_group_member", json!({ "group_id": group, "user_id": id }));
+    asha.ok("shared_changes", json!({ "group_id": group }));
+    server.pull(&asha, &group);
+    assert_eq!(asha.member_names(&group), ["Asha"]);
+    assert_eq!(server.push(&asha, &group), 1);
+    let (all, _) = server.all();
+    let record = all.iter().find(|r| r["id"] == format!("member:{id}")).expect("record")["body"].as_str().expect("body").to_string();
+    let record: Value = serde_json::from_str(&record).expect("json");
+    assert_eq!((&record["removed"], &record["name"], &record["upi_id"]), (&json!(true), &json!("Rahul K"), &json!("rahul@bank")));
+}
+
+#[test]
 fn an_expense_can_arrive_before_the_person_in_it() {
     let t = trip();
     let sana = t.asha.friend("Sana");

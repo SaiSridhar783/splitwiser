@@ -1022,6 +1022,8 @@ data class SharedGroupInfo(
     @SerialName("joined_count") val joinedCount: Int = 0,
     /** The server knows this group, and that you are in it. */
     val online: Boolean = false,
+    /** How much of the group this version of the app cannot read, so that its balances may be off. */
+    @SerialName("unread_count") val unreadCount: Int = 0,
 )
 
 @Serializable

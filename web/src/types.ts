@@ -257,6 +257,8 @@ export interface SharedGroupInfo {
   joined_count: number;
   /** The server knows this group, and that you are in it. */
   online: boolean;
+  /** How much of the group this version cannot read, so that its balances may be off. */
+  unread_count: number;
 }
 export interface SharedGroupPreview {
   group_id: string;

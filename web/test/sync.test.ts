@@ -226,6 +226,29 @@ test("changes made offline are kept and sent later", async () => {
   expect(unsaved()).toBe(false);
 });
 
+test("an edit made after opening without a connection does not beat a later one from another device", async () => {
+  await settle();
+  const phone = new Phone(server, "rohan", "Rohan");
+  await phone.join(await inviteTo(trip.id), trip.member_ids.find((id) => id !== "u_self")!);
+  const { id } = run<Expense>("add_expense", cost(trip.id, "u_self", 10_000, ["u_self"]));
+  await settle();
+  await phone.sync();
+
+  connect(null, asha);
+  server.offline = true;
+  signIn();
+  run("update_expense", { id, ...cost(trip.id, "u_self", 20_000, ["u_self"]) });
+  await settle();
+  await Bun.sleep(5);
+  server.offline = false;
+  const theirs = phone.run<Expense>("get_expense", { id });
+  phone.run("update_expense", { id, ...cost(trip.id, theirs.payers[0]!.user_id, 30_000, [theirs.payers[0]!.user_id]) });
+  await phone.sync();
+  await Bun.sleep(5);
+  await settle();
+  expect(run<Expense>("get_expense", { id }).total_minor).toBe(30_000);
+});
+
 test("a device that was never online does not overwrite the account", async () => {
   run("update_profile", { upi_id: "asha@bank" });
   await settle();
@@ -277,6 +300,25 @@ test("taking out someone who never joined leaves the link alone", async () => {
   run("remove_group_member", { group_id: trip.id, user_id: rohan() });
   await settle();
   expect(await inviteTo(trip.id)).toBe(link);
+});
+
+test("an edit of someone who has just joined gives way to what they say themselves", async () => {
+  await settle();
+  const link = await inviteTo(trip.id);
+  const rohan = trip.member_ids.find((id) => id !== "u_self")!;
+  // This browser loses the connection, and hears of nothing until it is back.
+  server.goOffline();
+  server.offline = false;
+  const phone = new Phone(server, "rohan", "Rohan");
+  phone.run("update_profile", { upi_id: "rohan@bank" });
+  await phone.join(link, rohan);
+  await Bun.sleep(2);
+  run("update_friend", { id: rohan, upi_id: "old@bank" });
+  await settle();
+  const stored = server.recordsOf(codeOf(trip.id)).find((record) => record.id === `member:${rohan}`)!;
+  expect(JSON.parse(stored.body).upi_id).toBe("rohan@bank");
+  expect(syncStatus.value[trip.id]).toBe("saved");
+  expect(unsaved()).toBe(false);
 });
 
 test("being taken out of a group removes it from this browser", async () => {

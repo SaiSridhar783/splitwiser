@@ -22,6 +22,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -29,6 +30,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.withResumed
 import com.splitwiseclone.cloud.SyncWorker
 import com.splitwiseclone.ui.components.ErrorBanner
 import com.splitwiseclone.ui.components.IconTile
@@ -48,9 +50,11 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
+        val container = (application as SplitwiseApp).container
+        // Turning the phone stops the activity as well, but nobody has left.
+        if (!isChangingConfigurations) container.appLockManager.isUnlocked = false
         // An edit made just before leaving may not have been sent yet.
-        val sync = (application as SplitwiseApp).container.sync
-        if (sync.user.value != null) SyncWorker.schedule(this)
+        if (container.sync.user.value != null) SyncWorker.schedule(this)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -67,32 +71,19 @@ class MainActivity : AppCompatActivity() {
             val appLockEnabled by container.appLockManager.isAppLockEnabled
                 .collectAsStateWithLifecycle(initialValue = null)
 
-            var isUnlocked by rememberSaveable { mutableStateOf(false) }
             var lockError by rememberSaveable { mutableStateOf<String?>(null) }
-            var initialCheckDone by rememberSaveable { mutableStateOf(false) }
-            var autoPrompted by rememberSaveable { mutableStateOf(false) }
-
-            // Once DataStore emits the initial app-lock setting, determine initial lock state.
-            LaunchedEffect(appLockEnabled) {
-                val enabled = appLockEnabled ?: return@LaunchedEffect
-                if (!initialCheckDone) {
-                    initialCheckDone = true
-                    isUnlocked = !enabled || !container.appLockManager.canAuthenticate()
-                } else if (!enabled) {
-                    isUnlocked = true
-                    lockError = null
-                }
-            }
+            // Keeps the page someone was on, and what they had typed, while the lock is in its place.
+            val screens = rememberSaveableStateHolder()
 
             val triggerAuth: () -> Unit = {
                 lockError = null
                 if (!container.appLockManager.canAuthenticate()) {
-                    isUnlocked = true
+                    container.appLockManager.isUnlocked = true
                 } else {
                     container.appLockManager.authenticate(
                         activity = this@MainActivity,
                         onSuccess = {
-                            isUnlocked = true
+                            container.appLockManager.isUnlocked = true
                             lockError = null
                         },
                         onError = { message ->
@@ -102,7 +93,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            val needsLock = initialCheckDone && appLockEnabled == true && !isUnlocked
+            val needsLock = appLockEnabled == true && !container.appLockManager.isUnlocked
 
             // Reminders are on by default, so make sure the background check is actually scheduled.
             LaunchedEffect(Unit) {
@@ -114,10 +105,7 @@ class MainActivity : AppCompatActivity() {
             }
 
             LaunchedEffect(needsLock) {
-                if (needsLock && !autoPrompted) {
-                    autoPrompted = true
-                    triggerAuth()
-                }
+                if (needsLock) lifecycle.withResumed { triggerAuth() }
             }
 
             SplitwiseCloneTheme(themeMode = themeMode) {
@@ -126,16 +114,18 @@ class MainActivity : AppCompatActivity() {
                     color = MaterialTheme.colorScheme.background,
                 ) {
                     when {
-                        !initialCheckDone -> Unit
+                        appLockEnabled == null -> Unit
                         needsLock -> AppLockGate(
                             errorMessage = lockError,
                             onUnlockClick = triggerAuth,
                         )
-                        else -> SplitwiseNavHost(
-                            container = container,
-                            invitation = invitation,
-                            onInvitationOpened = { invitation = null },
-                        )
+                        else -> screens.SaveableStateProvider("screens") {
+                            SplitwiseNavHost(
+                                container = container,
+                                invitation = invitation,
+                                onInvitationOpened = { invitation = null },
+                            )
+                        }
                     }
                 }
             }

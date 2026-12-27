@@ -900,6 +900,9 @@ pub struct SharedGroup {
     pub synced: BTreeMap<String, RecordVersion>,
     /// Edits made here that the server does not have yet.
     pub pending: BTreeMap<String, RecordVersion>,
+    /// What this version of the app could not read. It gets another try whenever the app starts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unread: Vec<SharedRecord>,
     /// The server knows this group, and that you are in it.
     #[serde(default)]
     pub online: bool,
@@ -964,6 +967,8 @@ pub struct SharedGroupInfo {
     pub cursor_ms: i64,
     pub joined_count: usize,
     pub online: bool,
+    /// How much of the group this version of the app cannot read, so that its balances may be off.
+    pub unread_count: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]

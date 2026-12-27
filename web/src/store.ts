@@ -36,11 +36,11 @@ export function storeOf(db: Firestore, uid: string): Cloud {
     await batch.commit();
   };
 
-  /** Deletes everything in a collection, a few at a time. */
+  /** Deletes everything in a collection that is ours to delete, a few at a time. */
   const wipe = async (target: CollectionReference) => {
     const all = await online(() => readAll(target));
     for (let at = 0; at < all.length; at += PARALLEL_WRITES) {
-      await online(() => Promise.all(all.slice(at, at + PARALLEL_WRITES).map((entry) => deleteDoc(entry.ref))));
+      await Promise.all(all.slice(at, at + PARALLEL_WRITES).map((entry) => online(() => deleteDoc(entry.ref)).catch(unlessNotAllowed)));
     }
   };
 
@@ -54,13 +54,14 @@ export function storeOf(db: Firestore, uid: string): Cloud {
         if ((await online(() => read(groupAt(code)))).exists()) await online(() => setInvite(code, null));
         if (await isAlone(code)) {
           await wipe(collection(db, "groups", code, "records"));
+          await wipe(collection(db, "groups", code, "members"));
           await online(() => deleteDoc(groupAt(code)));
         }
       }
       await online(() => deleteDoc(me(code)));
     } catch (problem) {
       // Taken out already.
-      if (!(problem instanceof NotAllowed)) throw problem;
+      unlessNotAllowed(problem);
     }
     await online(() => deleteDoc(doc(mine, code)));
   };
@@ -108,6 +109,12 @@ export function storeOf(db: Firestore, uid: string): Cloud {
         }
         await batch.commit();
       }),
+    claim: async (code, member) => {
+      const entry = doc(db, "groups", code, "members", member);
+      await online(async () => {
+        if ((await read(entry)).get("uid") !== uid) await setDoc(entry, { uid });
+      }).catch(unlessNotAllowed);
+    },
     isIn: async (code) => (await online(() => read(me(code)))).exists(),
     leave,
     erase: async () => {
@@ -130,6 +137,10 @@ export function storeOf(db: Firestore, uid: string): Cloud {
     },
   };
 }
+
+const unlessNotAllowed = (problem: unknown) => {
+  if (!(problem instanceof NotAllowed)) throw problem;
+};
 
 const codeOf = (error: unknown) => (error as { code?: string }).code;
 

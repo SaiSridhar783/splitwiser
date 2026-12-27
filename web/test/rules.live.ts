@@ -112,10 +112,95 @@ test("whoever made a group can be taken out as well", async () => {
   const link = newCode();
   await asha.cloud.setInvite(code, link);
   await rohan.cloud.enter(link);
+  await rohan.cloud.open(code, "u_rohan", false);
   await rohan.cloud.shutOut(code, "u_asha");
   await refused(asha.cloud.fetch(code));
   await refused(setDoc(doc(asha.db, "groups", code, "people", asha.uid), { member: "u_asha" }));
   await refused(asha.cloud.open(code, "u_asha", false));
+});
+
+/** Rohan opens a new link, and joins if he gets to be someone. */
+const letIn = async (who: Person, member?: string) => {
+  const link = newCode();
+  await asha.cloud.setInvite(code, link);
+  await who.cloud.enter(link);
+  if (member) {
+    await who.cloud.open(code, member, false);
+    await who.cloud.claim(code, member);
+  }
+};
+/** What the engine sends about someone in the group. */
+const about = (id: string, version: number, { name = "Asha", upi = "asha@bank", joined = true, removed = false } = {}): SharedRecord => ({
+  id: `member:${id}`, kind: "member", version, by: id, body: JSON.stringify({ id, name, upi_id: upi, avatar_color: "#1CC29F", joined, removed }),
+});
+
+test("whoever only opened the link can look, and change nothing", async () => {
+  await letIn(rohan);
+  const at = (...path: string[]) => doc(rohan.db, "groups", code, ...path);
+  expect((await rohan.cloud.fetch(code)).records).toHaveLength(1);
+  await refused(rohan.cloud.push(code, [record("e1", 2)]));
+  await refused(rohan.cloud.push(code, [record("e2")]));
+  await refused(rohan.cloud.setInvite(code, null));
+  await refused(rohan.cloud.shutOut(code, "u_asha"));
+  await refused(deleteDoc(at("records", "e1")));
+  await refused(deleteDoc(at("people", asha.uid)));
+  await refused(deleteDoc(doc(rohan.db, "invites", (await asha.cloud.invite(code))!)));
+  await refused(deleteDoc(at()));
+  expect((await asha.cloud.fetch(code)).records).toHaveLength(1);
+  // They can go again, though.
+  await deleteDoc(at("people", rohan.uid));
+  await refused(rohan.cloud.fetch(code));
+});
+
+test("whoever has joined decides on their own name and UPI ID", async () => {
+  await asha.cloud.claim(code, "u_asha");
+  // Someone Asha added, who has not joined: anybody can fill in their details, but not say that they are here.
+  await asha.cloud.push(code, [about("u_asha", 1), about("u_max", 1, { name: "Max", joined: false })]);
+  await letIn(rohan, "u_rohan");
+  expect(await rohan.cloud.push(code, [about("u_max", 2, { name: "Max", upi: "max@bank", joined: false })])).toHaveLength(1);
+  await refused(rohan.cloud.push(code, [about("u_max", 3, { name: "Max", upi: "rohan@bank" })]));
+
+  await refused(rohan.cloud.push(code, [about("u_asha", 2, { upi: "rohan@bank" })]));
+  await refused(rohan.cloud.push(code, [about("u_asha", 2, { joined: false })]));
+  await refused(rohan.cloud.push(code, [about("u_asha", 2, { upi: "rohan@bank", removed: true })]));
+  await refused(rohan.cloud.push(code, [{ ...about("u_asha", 2), body: `{"joined":true,"upi_id":"rohan@bank"}` }]));
+  await refused(deleteDoc(doc(rohan.db, "groups", code, "records", "member:u_asha")));
+  expect(await asha.cloud.push(code, [about("u_asha", 2, { name: 'As"joined":false,ha', upi: "new@bank" })])).toHaveLength(1);
+  await refused(rohan.cloud.push(code, [about("u_asha", 3, { name: 'As"joined":false,ha', upi: "rohan@bank" })]));
+  // Taking someone out is still possible, and says nothing else about them.
+  expect(await rohan.cloud.push(code, [about("u_asha", 3, { name: 'As"joined":false,ha', upi: "new@bank", removed: true })])).toHaveLength(1);
+});
+
+test("nobody can become someone who is in the group", async () => {
+  await asha.cloud.push(code, [about("u_asha", 1)]);
+  await letIn(rohan, "u_rohan");
+  // Asha's app has not noted yet that she is u_asha, but her record says that somebody is.
+  await refused(rohan.cloud.open(code, "u_asha", false));
+  await rohan.cloud.claim(code, "u_asha");
+  await asha.cloud.claim(code, "u_asha");
+  await refused(rohan.cloud.open(code, "u_asha", false));
+  await refused(setDoc(doc(rohan.db, "groups", code, "members", "u_asha"), { uid: rohan.uid }));
+  await refused(deleteDoc(doc(rohan.db, "groups", code, "members", "u_asha")));
+  await deleteDoc(doc(rohan.db, "groups", code, "people", rohan.uid));
+  const link = (await asha.cloud.invite(code))!;
+  await refused(setDoc(doc(rohan.db, "groups", code, "people", rohan.uid), { member: "u_asha", invite: link }));
+});
+
+test("people who left can come back as themselves, also with another account", async () => {
+  await asha.cloud.claim(code, "u_asha");
+  await letIn(rohan, "u_rohan");
+  await rohan.cloud.push(code, [about("u_rohan", 1, { name: "Rohan" })]);
+  await rohan.cloud.leave(code);
+  await letIn(rohan, "u_rohan");
+  expect(await rohan.cloud.push(code, [about("u_rohan", 2, { name: "Rohan K" })])).toHaveLength(1);
+  await rohan.cloud.leave(code);
+  await letIn(zoe, "u_rohan");
+  expect(await zoe.cloud.push(code, [about("u_rohan", 3, { name: "Rohan Z" })])).toHaveLength(1);
+  // The last one out still leaves nothing behind.
+  await zoe.cloud.leave(code);
+  await asha.cloud.leave(code);
+  await zoe.cloud.open(code, "u_zoe", false);
+  expect((await zoe.cloud.fetch(code)).records).toHaveLength(0);
 });
 
 test("knowing a group's code is not enough", async () => {

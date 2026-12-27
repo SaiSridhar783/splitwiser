@@ -5,6 +5,9 @@ import android.content.Context
 import android.os.Build
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
@@ -36,6 +39,12 @@ class AppLockManager(private val context: Context) {
         val REMINDER_INTERVAL_HOURS = intPreferencesKey("reminder_interval_hours")
     }
 
+    /**
+     * Whether the owner has unlocked the app since it was last on screen. Only kept in memory: that outlives
+     * turning the phone, but never the app itself.
+     */
+    var isUnlocked by mutableStateOf(false)
+
     val themeMode: Flow<ThemeMode> = context.splitwisePreferences.data.map { prefs ->
         when (prefs[Keys.THEME_MODE]) {
             ThemeMode.LIGHT.name -> ThemeMode.LIGHT
@@ -64,6 +73,8 @@ class AppLockManager(private val context: Context) {
 
     suspend fun setAppLockEnabled(enabled: Boolean) {
         context.splitwisePreferences.edit { prefs ->
+            // Whoever turns it on is already in. If it was on, this is no reason to let anyone in.
+            if (enabled && prefs[Keys.APP_LOCK_ENABLED] != true) isUnlocked = true
             prefs[Keys.APP_LOCK_ENABLED] = enabled
         }
     }

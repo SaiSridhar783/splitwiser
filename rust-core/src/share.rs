@@ -11,7 +11,7 @@
 //! of them is you.
 
 use crate::activity::{expense_user_net_impact, make_activity, settlement_user_net_impact};
-use crate::currency::format_minor_amount;
+use crate::currency::{find_currency, format_minor_amount};
 use crate::export::validate_state_integrity;
 use crate::models::*;
 use crate::sample_data::build_sample_state;
@@ -313,6 +313,7 @@ pub fn mark_pushed(state: &mut AppState, req: &MarkSharedPushedRequest) -> Resul
     let index = shared_index(state, &req.group_id)?;
     let shared = &mut state.shared_groups[index];
     for pushed in &req.records {
+        shared.unread.retain(|r| r.id != pushed.id);
         if shared.pending.get(&pushed.id).is_some_and(|p| p.version == pushed.version) {
             if let Some(version) = shared.pending.remove(&pushed.id) {
                 shared.synced.insert(pushed.id.clone(), version);
@@ -346,38 +347,65 @@ struct Merged { changed: bool, complete: bool }
 fn apply_records(state: &mut AppState, group_id: &str, mut records: Vec<SharedRecord>, announce: bool) -> Result<Merged, CoreError> {
     let index = shared_index(state, group_id)?;
     let shared = &state.shared_groups[index];
+    let listed = |id: &str| state.groups.iter().any(|g| g.id == group_id && g.member_ids.iter().any(|m| m == id));
+    let mut only_details = Vec::new();
     records.retain(|r| {
-        shared.synced.get(&r.id).is_none_or(|s| r.version > s.version) && shared.pending.get(&r.id).is_none_or(|p| r.version >= p.version)
+        if shared.synced.get(&r.id).is_some_and(|s| r.version <= s.version) {
+            return false;
+        }
+        if shared.pending.get(&r.id).is_none_or(|p| r.version >= p.version) {
+            return true;
+        }
+        // Whoever has joined decides on their own details, and the server takes them from nobody else. Taking
+        // them out of the group stands, but has to be sent with the details they have now.
+        let Some(owner) = parse_joined(r).filter(|m| m.id != shared.self_member_id) else { return false };
+        if listed(&owner.id) {
+            return true;
+        }
+        only_details.push(owner);
+        false
     });
-    records.sort_by_key(|r| (r.kind, r.version));
-
-    let before = state.clone();
-    let all: Result<Vec<bool>, CoreError> = records.iter().map(|r| apply_one(state, index, r, announce)).collect();
-    let mut skipped = BTreeSet::new();
-    let mut changed = false;
-    if let Ok(changes) = all.and_then(|changes| validate_state_integrity(state).map(|()| changes)) {
-        changed = changes.contains(&true);
-    } else {
-        // Something in there is wrong, so find out what by going one at a time.
-        *state = before;
-        for record in &records {
-            let before = state.clone();
-            match apply_one(state, index, record, announce).and_then(|c| validate_state_integrity(state).map(|()| c)) {
-                Ok(did_change) => changed |= did_change,
-                Err(_) => {
-                    *state = before;
-                    skipped.insert(record.id.clone());
-                }
-            }
+    for owner in only_details {
+        if let Some(user) = state.users.iter_mut().find(|u| u.id == owner.id) {
+            set_details(user, &owner);
         }
     }
+    records.sort_by_key(|r| (r.kind, r.version));
+    merge(state, index, records, announce)
+}
+
+/// Another try at everything that could not be read when it arrived.
+pub fn read_again(state: &mut AppState) -> Result<bool, CoreError> {
+    let mut changed = false;
+    for index in 0..state.shared_groups.len() {
+        let shared = &mut state.shared_groups[index];
+        let mut records = std::mem::take(&mut shared.unread);
+        // Unless something newer took its place.
+        records.retain(|r| !shared.pending.contains_key(&r.id) && shared.synced.get(&r.id).is_some_and(|s| s.version == r.version));
+        if !records.is_empty() {
+            changed |= merge(state, index, records, true)?.changed;
+        }
+    }
+    Ok(changed)
+}
+
+fn merge(state: &mut AppState, index: usize, records: Vec<SharedRecord>, announce: bool) -> Result<Merged, CoreError> {
+    let mut skipped = BTreeSet::new();
+    let changed = apply_what_fits(state, index, &records, announce, &mut skipped);
 
     let mut merged = BTreeSet::new();
     let shared = &mut state.shared_groups[index];
     for record in records {
-        // In a group a skipped record is remembered too, and stays skipped until someone sends a newer version.
-        if group_id == PERSONAL && skipped.contains(&record.id) {
-            continue;
+        shared.unread.retain(|r| r.id != record.id);
+        if skipped.contains(&record.id) {
+            // What is yours alone is asked for again until it fits.
+            if shared.group_id == PERSONAL {
+                continue;
+            }
+            // In a group it is not sent twice, so what an update may make sense of has to be kept.
+            if may_be_newer(&record) {
+                shared.unread.push(record.clone());
+            }
         }
         shared.pending.remove(&record.id);
         shared.synced.insert(record.id.clone(), RecordVersion { version: record.version, hash: String::new() });
@@ -392,6 +420,28 @@ fn apply_records(state: &mut AppState, group_id: &str, mut records: Vec<SharedRe
         }
     }
     Ok(Merged { changed, complete: skipped.is_empty() })
+}
+
+/// Applies the records in order and returns whether anything visible changed. If something in there is wrong, each
+/// half gets its own try, down to the single records to skip. Trying means copying and checking everything there
+/// is, so going through a large group one record at a time would take far too long.
+fn apply_what_fits(state: &mut AppState, index: usize, records: &[SharedRecord], announce: bool, skipped: &mut BTreeSet<String>) -> bool {
+    if records.is_empty() {
+        return false;
+    }
+    let before = state.clone();
+    let all: Result<Vec<bool>, CoreError> = records.iter().map(|r| apply_one(state, index, r, announce)).collect();
+    if let Ok(changes) = all.and_then(|changes| validate_state_integrity(state).map(|()| changes)) {
+        return changes.contains(&true);
+    }
+    *state = before;
+    if let [record] = records {
+        skipped.insert(record.id.clone());
+        return false;
+    }
+    let (first, second) = records.split_at(records.len() / 2);
+    let first_changed = apply_what_fits(state, index, first, announce, skipped);
+    apply_what_fits(state, index, second, announce, skipped) || first_changed
 }
 
 /// Fills the activity list of a device that has just been given a group, or your own things.
@@ -433,6 +483,40 @@ fn parse<'a, T: Deserialize<'a>>(record: &'a SharedRecord) -> Result<T, CoreErro
         return Err(bad("too much data"));
     }
     serde_json::from_str(&record.body).map_err(|e| bad(&format!("invalid content: {e}")))
+}
+
+/// Whether a record that was skipped looks like one from a newer version of the app, and not like a broken one.
+fn may_be_newer(record: &SharedRecord) -> bool {
+    let is_known = |currency: &str| find_currency(currency).is_some();
+    let makes_sense = match record.kind {
+        SharedRecordKind::Group => parse::<GroupBody>(record).is_ok_and(|g| is_known(&g.default_currency)),
+        SharedRecordKind::Member => parse::<MemberBody>(record).is_ok(),
+        SharedRecordKind::Expense => parse::<Expense>(record).is_ok_and(|e| is_known(&e.currency)),
+        SharedRecordKind::Settlement => parse::<Settlement>(record).is_ok_and(|s| is_known(&s.currency)),
+        _ => true,
+    };
+    let is_about_itself = parse::<serde_json::Value>(record).is_ok_and(|body| {
+        body["id"].as_str().is_some_and(|id| match record.kind {
+            SharedRecordKind::Group => record.id == GROUP_RECORD,
+            SharedRecordKind::Member => record.id == member_record_id(id),
+            _ => record.id == id,
+        })
+    });
+    is_about_itself && !makes_sense
+}
+
+/// The member a record is about, if their own device has joined.
+fn parse_joined(record: &SharedRecord) -> Option<MemberBody> {
+    if record.kind != SharedRecordKind::Member {
+        return None;
+    }
+    parse::<MemberBody>(record).ok().filter(|m| m.joined && member_record_id(&m.id) == record.id && !m.name.trim().is_empty())
+}
+
+fn set_details(user: &mut User, body: &MemberBody) {
+    user.name = body.name.trim().to_string();
+    user.upi_id = body.upi_id.clone();
+    user.avatar_color = body.avatar_color.clone();
 }
 
 fn apply_one(state: &mut AppState, index: usize, record: &SharedRecord, announce: bool) -> Result<bool, CoreError> {
@@ -627,9 +711,7 @@ fn apply_member(state: &mut AppState, index: usize, body: &MemberBody) -> Result
         match state.users.iter_mut().find(|u| u.id == local) {
             Some(u) => {
                 let before = u.clone();
-                u.name = body.name.trim().to_string();
-                u.upi_id = body.upi_id.clone();
-                u.avatar_color = body.avatar_color.clone();
+                set_details(u, body);
                 changed |= *u != before;
             }
             None => {
@@ -784,6 +866,7 @@ fn new_shared(group_id: &str, code: String, self_member_id: String) -> SharedGro
         joined: BTreeSet::new(),
         synced: Default::default(),
         pending: Default::default(),
+        unread: Vec::new(),
         online: false,
     }
 }

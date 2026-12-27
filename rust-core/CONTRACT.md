@@ -510,13 +510,15 @@ Nothing is saved: the app shows the draft for checking first. `unmatched_names` 
 ```
 A group is a set of these on a server, under its 24-letter `code`. What belongs to the account alone is another set, with `personal` as its group id and code: friends, expenses and payments in no group, recurring rules, budgets and the profile. In there you are `u_self`, and a `body` of `null` means the thing was removed. `body` is engine JSON that nothing else needs to read. Record ids are `group`, `member:<id>`, `person:<id>`, `rule:<id>`, `budget:<id>`, `profile`, or the expense or payment id. The higher `version` wins.
 ```json
-{ "group_id": "g_...", "code": "...", "self_member_id": "u_...", "cursor_ms": 0, "joined_count": 2, "online": true }
+{ "group_id": "g_...", "code": "...", "self_member_id": "u_...", "cursor_ms": 0, "joined_count": 2, "online": true, "unread_count": 0 }
 { "group_id": "g_...", "name": "Goa", "members": [{ "id": "u_...", "name": "Asha", "avatar_color": "#...", "joined": true }], "already_joined": false, "suggested_member_id": "string | null" }
 ```
 Rules the engine keeps:
 - In a group, `u_self` never leaves the device. It is swapped for `self_member_id` on the way out and back on the way in.
 - Emails, phone numbers, receipt photos, recurring rules, budgets and other groups are never included in a group. Names, UPI IDs and avatar colours are.
 - Incoming records are checked like a restored backup. A bad one is skipped, and none can touch data outside its group.
+- A skipped record of a group may come from a newer version of the app. It is kept in `SharedGroup.unread` and tried again whenever the engine starts; `unread_count` says how many there are.
+- Someone who has joined decides on their own name, UPI ID and colour. Theirs win over a change made here, whatever the versions.
 - Nothing is lost offline: edits stay pending until `mark_shared_pushed`, and keep the version they got when first noticed.
 
 ## Complete Command Table
@@ -606,7 +608,7 @@ Rules the engine keeps:
 
 Note on `settle_friend`: a friend's balance is the sum of what is open in each group plus the non-group ledger. A single `record_settlement` without a `group_id` would zero that sum but leave the groups still showing a debt, so `settle_friend` records one settlement per group and currency, in one atomic write.
 
-Note on compatibility: older state files and backups have no `budgets` (before 1.1.0) or `shared_groups` (before 1.2.0), and no `account_id`, `leaving` or `SharedGroup.online` (before 1.5.0); all default to empty, and `schema_version` stays `1`. New installs default to INR since 1.2.0.
+Note on compatibility: older state files and backups have no `budgets` (before 1.1.0) or `shared_groups` (before 1.2.0), and no `account_id`, `leaving` or `SharedGroup.online` (before 1.5.0), or `SharedGroup.unread` (before 1.6.2); all default to empty, and `schema_version` stays `1`. New installs default to INR since 1.2.0.
 
 Note on concurrency: `execute_json` runs one command at a time per process, because each one reads and rewrites the state file.
 

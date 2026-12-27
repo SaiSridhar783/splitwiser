@@ -46,8 +46,16 @@ link. iPhones use the website, added to the Home Screen.
 - Access goes by account. `groups/{code}/people/{uid}` is what lets someone in; a link holds a separate invite code
   that can be cancelled. Removing a member deletes their entry before the removal is sent. The last person to leave
   a group deletes it from the server.
+- Opening a link lets someone look; changing anything takes having joined, which is a `member` in that entry.
+- Whoever has joined decides on their own name, UPI ID and colour, and `firestore.rules` holds everyone to it: others can
+  only change `removed` in that record, so a removal must carry the rest exactly as it was. The rules compare the JSON
+  text, so a new field in `MemberBody` needs everyone on the new version first. `groups/{code}/members/{member}` says
+  which account a member is (`claim`), so that nobody can become somebody who is there.
+- What a device cannot read in a group is kept in `SharedGroup.unread` and tried again whenever the engine starts. The
+  group page says so, because the balances are off until then.
 - Deleting an account needs a fresh Google sign-in, sends the last changes, stops syncing, and only then deletes. What
-  the account shares with others stays with them, without the UPI ID.
+  the account shares with others stays with them, without the UPI ID. On the website only Google's answer to that very
+  question (`REAUTHENTICATE`) deletes anything.
 - A device new to an account fetches first and sends afterwards, or it would overwrite the account with nothing.
 - Work done for an account must not land after signing out: in Kotlin, change the engine through `change(session)`;
   in TypeScript, check `server === cloud` after every wait.
@@ -58,6 +66,8 @@ link. iPhones use the website, added to the Home Screen.
   loses data.
 - State changes go through `persist_or_rollback` or `change`, so a failed write never leaves memory and disk apart.
 - New fields on persisted structs need `#[serde(default)]`, or older files and backups stop opening.
+- App lock closes whenever the app leaves the screen (`MainActivity.onStop`). Whether it is open is kept only in memory, in
+  `AppLockManager.isUnlocked`; anything saved with the screen would let people in after Android closed the app.
 - Adding an engine command touches: `models.rs` (enum + DTOs), `service.rs`, `CONTRACT.md`,
   `EngineModels.kt`, `SplitwiseEngine.kt`, `RustJniEngine.kt`, `FakeSplitwiseEngine.kt`.
 
@@ -165,13 +175,16 @@ Firebase, only for accounts and sharing:
 `bun run test:rules` starts Google's emulator with the last version that runs on Java 17. If it stops with "Unable to
 establish loopback connection", set `JAVA_TOOL_OPTIONS` to `-Djdk.net.unixdomain.tmpdir=<a short folder>`.
 
-This repository is public. Keep paths, user names and other details of anyone's computer out of it.
+This repository is public. Keep paths, user names and other details of anyone's computer out of it. The compiled engine
+contains the paths of the computer that built it, user name included, so set `RUSTFLAGS` to
+`--remap-path-prefix=<home folder>=/build` for every engine that goes to the website or into an APK.
 
 ## Known limits
 
 - After deleting an account, another device that is still signed in keeps its own copy until someone signs out there.
 - Receipt photos are not online. They stay on the device and are deleted when signing out.
-- Anyone in a group can change anything in it, make and cancel its link, and take others out.
+- Anyone who has joined a group can change its expenses and payments, make and cancel its link, and take others out or
+  delete it. Whoever has the link can join.
 - Someone who is taken out can write nothing from that moment, but if the group is open on their screen Firestore
   may take a while to stop showing them changes.
 - Version 1.4.0 and older cannot sync any more: the access rules changed with accounts in 1.5.0.

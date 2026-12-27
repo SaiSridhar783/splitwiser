@@ -8,7 +8,7 @@ export class PretendServer {
   writes = 0;
   /** By group code, or by account for what is theirs alone. */
   private records = new Map<string, Map<string, SharedRecord & { at: number }>>();
-  private groups = new Map<string, { invite: string | null; people: Map<string, string | null> }>();
+  private groups = new Map<string, { invite: string | null; people: Map<string, string | null>; claims: Map<string, string> }>();
   private invites = new Map<string, string>();
   private accounts = new Map<string, Map<string, string>>();
   private listeners = new Set<{ place: string; send: () => void; lost: () => void }>();
@@ -70,6 +70,23 @@ export class PretendServer {
       if (this.offline) throw new Error("No connection.");
       if (code !== undefined && code !== PERSONAL && !isIn(code)) throw new NotAllowed();
     };
+    /** Opening a link lets someone look. Only those who have joined can change anything. */
+    const reachJoined = async (code: string) => {
+      await reach(code);
+      if (code !== PERSONAL && this.groups.get(code)!.people.get(account) == null) throw new NotAllowed();
+    };
+    const isTaken = (code: string, member: string) => {
+      const { claims, people } = this.groups.get(code)!;
+      const holder = claims.get(member);
+      return holder !== undefined && holder !== account && people.get(holder) === member;
+    };
+    /** Whoever has joined decides on their own details. All that others can say is that they are taken out. */
+    const mayStore = (code: string, next: SharedRecord, old?: SharedRecord) => {
+      if (code === PERSONAL || next.kind !== "member" || next.id === `member:${this.groups.get(code)!.people.get(account)}`) return true;
+      const saysJoined = (record?: SharedRecord) => record !== undefined && JSON.parse(record.body).joined === true;
+      const withoutRemoval = (record: SharedRecord) => JSON.stringify({ ...JSON.parse(record.body), removed: true });
+      return old && saysJoined(old) ? withoutRemoval(old) === withoutRemoval(next) : !saysJoined(next);
+    };
     const groupsChanged = () => this.tell(`groups of ${account}`);
     const setInvite = (code: string, invite: string | null) => {
       const group = this.groups.get(code)!;
@@ -90,10 +107,11 @@ export class PretendServer {
     };
     return {
       push: async (code, records) => {
-        await reach(code);
+        await reachJoined(code);
         const known = this.records.get(placeOf(code)) ?? new Map();
         this.records.set(placeOf(code), known);
         const stored = records.filter((record) => record.version > (known.get(record.id)?.version ?? 0));
+        if (!stored.every((record) => mayStore(code, record, known.get(record.id)))) throw new NotAllowed();
         for (const record of stored) known.set(record.id, { ...record, at: ++this.clock });
         this.writes += stored.length;
         this.tell(placeOf(code));
@@ -116,14 +134,19 @@ export class PretendServer {
       open: async (code, member, old) => {
         await reach();
         const group = this.groups.get(code);
+        if (group && isTaken(code, member)) throw new NotAllowed();
         if (group?.people.has(account) || (old && this.invites.get(code) === code)) group!.people.set(account, member);
         else if (group) throw new NotAllowed();
         else {
-          this.groups.set(code, { invite: old ? code : null, people: new Map([[account, member]]) });
+          this.groups.set(code, { invite: old ? code : null, people: new Map([[account, member]]), claims: new Map() });
           if (old) this.invites.set(code, code);
         }
         mine.set(code, member);
         groupsChanged();
+      },
+      claim: async (code, member) => {
+        await reach(code);
+        if (!isTaken(code, member)) this.groups.get(code)!.claims.set(member, account);
       },
       isIn: async (code) => {
         await reach();
@@ -141,7 +164,7 @@ export class PretendServer {
         groupsChanged();
       },
       shutOut: async (code, member) => {
-        await reach(code);
+        await reachJoined(code);
         const { people } = this.groups.get(code)!;
         const theirs = [...people].filter(([who, as]) => as === member && who !== account);
         for (const [who] of theirs) people.delete(who);
@@ -154,7 +177,7 @@ export class PretendServer {
         return this.groups.get(code)!.invite;
       },
       setInvite: async (code, invite) => {
-        await reach(code);
+        await reachJoined(code);
         setInvite(code, invite);
       },
       enter: async (invite) => {

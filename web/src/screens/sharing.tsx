@@ -29,8 +29,9 @@ export function SharingCard({ group }: { group: Group }) {
   }, [signedIn, group.id]);
   if (!sharingAvailable) return null;
 
-  const joined = sharedGroups.value.get(group.id)?.joined_count ?? 1;
-  const [subtitle, icon] = savingState[signedIn ? syncStatus.value[group.id] ?? "saving" : "signed-out"];
+  const { joined_count: joined = 1, unread_count: unread = 0 } = sharedGroups.value.get(group.id) ?? {};
+  const [saving, icon] = savingState[signedIn ? syncStatus.value[group.id] ?? "saving" : "signed-out"];
+  const subtitle = unread > 0 ? "This version cannot show everything in this group, so the balances may be off. Reload to update." : saving;
   return (
     <Card>
       <Row

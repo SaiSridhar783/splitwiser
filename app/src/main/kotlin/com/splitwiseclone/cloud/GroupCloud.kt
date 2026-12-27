@@ -51,6 +51,9 @@ interface AccountStore {
 
     /** Puts you in the group as [member]. The group is made if it is new, or [old]: from before groups had people. */
     suspend fun open(code: String, member: String, old: Boolean): Result<Unit>
+
+    /** Notes that [member] is you, so that nobody else can become them while you are in the group. */
+    suspend fun claim(code: String, member: String): Result<Unit>
     suspend fun isIn(code: String): Result<Boolean>
 
     /** Takes the group out of the account, and deletes it if nobody else is in it. */

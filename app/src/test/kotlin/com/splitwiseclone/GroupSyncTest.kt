@@ -11,6 +11,7 @@ import com.splitwiseclone.bridge.GroupType
 import com.splitwiseclone.bridge.NativeBridge
 import com.splitwiseclone.bridge.RustJniEngine
 import com.splitwiseclone.bridge.SplitInput
+import com.splitwiseclone.bridge.UpdateExpenseRequest
 import com.splitwiseclone.bridge.UpdateProfileRequest
 import com.splitwiseclone.bridge.findOrAddPerson
 import com.splitwiseclone.cloud.CloudUser
@@ -73,6 +74,24 @@ class GroupSyncTest {
         suspend fun spend(groupId: String, what: String, total: Long) =
             spend(groupId, what, total, engine.getGroupDetail(groupId).getOrThrow().members.map { it.id })
 
+        suspend fun changeDinner(groupId: String, total: Long) {
+            val dinner = engine.getGroupDetail(groupId).getOrThrow().expenses.single()
+            engine.updateExpense(
+                UpdateExpenseRequest(
+                    id = dinner.id,
+                    groupId = groupId,
+                    description = dinner.description,
+                    totalMinor = total,
+                    currency = dinner.currency,
+                    category = dinner.category,
+                    date = dinner.date,
+                    payers = listOf(ExpensePayer("u_self", total)),
+                    splitInput = SplitInput.Equal(listOf("u_self")),
+                ),
+            ).getOrThrow()
+            sync.notifyEdited()
+        }
+
         suspend fun spendAlone(friendId: String, what: String, total: Long) = spend(null, what, total, listOf("u_self", friendId))
 
         private suspend fun spend(groupId: String?, what: String, total: Long, people: List<String>) {
@@ -132,6 +151,31 @@ class GroupSyncTest {
         assertEquals(300L, asha.balance(goa))
         assertEquals(2, asha.sync.groups.value.getValue(goa).joinedCount)
         assertEquals(SyncStatus.SAVED, rahul.sync.status.value[goa])
+    }
+
+    @Test
+    fun anEditMadeAfterOpeningOfflineDoesNotBeatALaterOne() = runTest {
+        val asha = Phone("Asha")
+        val rahul = Phone("Rahul")
+        openApp(asha)
+        val rahulsApp = openApp(rahul)
+        val goa = shareGoa(asha, rahul)
+
+        rahulsApp.cancel()
+        rahul.cloud.online.value = false
+        rahul.changeDinner(goa, 2_000)
+        openApp(rahul)
+        // The engine goes by the real clock.
+        Thread.sleep(5)
+        asha.changeDinner(goa, 3_000)
+        runCurrent()
+        Thread.sleep(5)
+        rahul.cloud.online.value = true
+        advanceTimeBy(60_000)
+        runCurrent()
+        for (phone in listOf(asha, rahul)) {
+            assertEquals(3_000L, phone.engine.getGroupDetail(goa).getOrThrow().expenses.single().totalMinor)
+        }
     }
 
     @Test

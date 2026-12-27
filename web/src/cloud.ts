@@ -1,6 +1,6 @@
 import { initializeApp } from "firebase/app";
 import {
-  deleteUser, getAuth, getRedirectResult, GoogleAuthProvider, onAuthStateChanged, reauthenticateWithPopup, reauthenticateWithRedirect,
+  deleteUser, getAuth, getRedirectResult, GoogleAuthProvider, onAuthStateChanged, OperationType, reauthenticateWithPopup, reauthenticateWithRedirect,
   signInWithPopup, signInWithRedirect, signOut as leave, type User as FirebaseUser,
 } from "firebase/auth";
 import { initializeFirestore, memoryLocalCache } from "firebase/firestore";
@@ -34,7 +34,8 @@ export async function resume(): Promise<number | string | null> {
     const returned = await getRedirectResult(auth).finally(() => onAuthStateChanged(auth, follow));
     if (!returned) return null;
     follow(returned.user);
-    if (!deleting) return await arrived();
+    // Only an answer to that very question deletes anything. The note may be left from a time the page never got to Google.
+    if (!deleting || returned.operationType !== OperationType.REAUTHENTICATE) return await arrived();
     await finishDeleting(returned.user);
     return "Your account is deleted";
   } catch (error) {
@@ -76,7 +77,12 @@ export async function deleteAccount(): Promise<boolean> {
   if (!user) throw new Error("Sign in with Google first.");
   if (location.hostname === authDomain) {
     sessionStorage.setItem(DELETING, "yes");
-    await reauthenticateWithRedirect(user, askForAccount());
+    try {
+      await reauthenticateWithRedirect(user, askForAccount());
+    } catch (error) {
+      sessionStorage.removeItem(DELETING);
+      throw asDeleting(error);
+    }
     return false;
   }
   try {
